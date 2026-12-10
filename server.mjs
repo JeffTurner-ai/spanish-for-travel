@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { Store } from './lib/store.mjs';
 import { createToken, validToken, passwordVerifier, sign } from './lib/auth.mjs';
 import { scenarios, recovery, lessonInstructions } from './lib/scenarios.mjs';
+import { voiceFailure } from './lib/provider-error.mjs';
 
 const root = fileURLToPath(new URL('./public/', import.meta.url));
 const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'], '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'] };
@@ -102,7 +103,11 @@ export async function createApp(config = {}) {
           form.set('session', JSON.stringify({ type: 'realtime', model: env.VOICE_MODEL || 'gpt-realtime-2.1', instructions: lessonInstructions(scenario, { ...input, progress }),
             audio: { input: { transcription: { model: 'gpt-4o-mini-transcribe' }, turn_detection: { type: 'semantic_vad', eagerness: 'low' } }, output: { voice: 'marin' } } }));
           const result = await fetcher('https://api.openai.com/v1/realtime/calls', { method: 'POST', headers: providerHeaders(), body: form, signal: AbortSignal.timeout(35_000) });
-          if (!result.ok) { console.error('Voice connection rejected', result.status); throw problem(502, 'Voice could not connect. Check the OpenAI account’s access, billing and selected voice model.'); }
+          if (!result.ok) {
+            const failure = await voiceFailure(result);
+            console.error('Voice connection rejected', result.status, failure.code);
+            throw problem(failure.status, failure.message);
+          }
           const location = result.headers.get('location');
           const callId = location?.split('/').pop();
           if (!callId || !/^[A-Za-z0-9_-]+$/.test(callId)) throw problem(502, 'The voice service did not return a session identifier.');

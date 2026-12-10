@@ -45,6 +45,7 @@ async function fixture(t, options = {}) {
       if (options.reviewFails) return new Response('{}', { status: 500 });
       return Response.json({ output: [{ content: [{ type: 'output_text', text: JSON.stringify({ summary: 'You practiced ordering water.', strengths: ['Used a request for repetition.'], practice: ['Recall the bill phrase without a hint.'], next: 'Try the drink question again.', evidence: 'Transcript only; pronunciation was not assessed.' }) }] }] });
     }
+    if (options.providerError) return Response.json({ error: options.providerError }, { status: 429 });
     if (options.voiceFails) return new Response('{}', { status: 403 });
     return new Response('v=0\r\nmock-answer', { status: 201, headers: { location: '/v1/realtime/calls/rtc_mock' } });
   } });
@@ -99,8 +100,23 @@ test('missing configuration and provider rejection fail safely', async t => {
   const missing = await fixture(t, { noKey: true });
   assert.equal((await missing.request('/api/voice/start', offer, missing.cookie)).status, 503);
   const denied = await fixture(t, { voiceFails: true });
-  assert.equal((await denied.request('/api/voice/start', offer, denied.cookie)).status, 502);
+  assert.equal((await denied.request('/api/voice/start', offer, denied.cookie)).status, 503);
   assert.equal(denied.app.store.active().length, 0);
+});
+test('quota errors explain billing without exposing provider messages or consuming a session', async t => {
+  const { request, cookie, app } = await fixture(t, { providerError: { code: 'credit_balance_exhausted', type: 'insufficient_quota', message: 'secret-fragment-must-never-appear' } });
+  const response = await request('/api/voice/start', offer, cookie);
+  assert.equal(response.status, 503);
+  const result = await response.json();
+  assert.match(result.error, /no credits remaining/);
+  assert.equal(JSON.stringify(result).includes('secret-fragment'), false);
+  assert.equal(app.store.active().length, 0);
+});
+test('temporary request limits are distinguished from exhausted credits', async t => {
+  const { request, cookie } = await fixture(t, { providerError: { code: 'rate_limit_exceeded', type: 'rate_limit_error' } });
+  const response = await request('/api/voice/start', offer, cookie);
+  assert.equal(response.status, 429);
+  assert.match((await response.json()).error, /Wait a minute/);
 });
 test('repeated failed login attempts are throttled', async t => {
   const { request } = await fixture(t);

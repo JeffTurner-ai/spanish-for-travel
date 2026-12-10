@@ -52,6 +52,7 @@ function openLesson(id) {
   selected = id; const s = data.scenarios.find(s => s.id === id);
   $('lesson-category').textContent = s.category; $('lesson-title').textContent = s.title; $('lesson-goal').textContent = s.goal;
   $('setup').hidden = false; $('live').hidden = true; $('lesson-phrases').open = false;
+  $('lesson-error').hidden = true; $('lesson-error').textContent = '';
   $('start').disabled = !data.voiceReady; $('voice-unavailable').hidden = data.voiceReady;
   phrases($('phrase-list'), s.phrases); view('lesson');
 }
@@ -94,6 +95,7 @@ function cleanup() {
 async function start() {
   if (starting || sessionId || stopping) return;
   starting = true; $('start').disabled = true; $('setup').hidden = true; $('live').hidden = false; $('mute').disabled = true;
+  $('lesson-error').hidden = true; $('lesson-error').textContent = '';
   $('end').disabled = false; $('voice-status').textContent = 'Connecting your microphone…'; $('timer').textContent = '00:00';
   $('transcript').replaceChildren(); turns = []; transcriptItems = new Map(); muted = false; $('mute').textContent = 'Mute microphone';
   pendingStart = new AbortController();
@@ -122,7 +124,13 @@ async function start() {
     if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen').catch(() => null);
   } catch (error) {
     if (sessionId) { await endSession(error.message); }
-    else { cleanup(); $('setup').hidden = false; $('live').hidden = true; if (error.name !== 'AbortError') notice(error.name === 'NotAllowedError' ? 'Microphone access was declined. Allow it in your browser’s settings and try again.' : error.message); }
+    else {
+      cleanup(); $('setup').hidden = false; $('live').hidden = true;
+      if (error.name !== 'AbortError') {
+        $('lesson-error').textContent = error.name === 'NotAllowedError' ? 'Microphone access was declined. Allow it in your browser’s settings and try again.' : error.message;
+        $('lesson-error').hidden = false;
+      }
+    }
   } finally { starting = false; pendingStart = null; $('start').disabled = !data.voiceReady; }
 }
 async function endSession(message) {
