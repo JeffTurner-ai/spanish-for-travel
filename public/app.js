@@ -1,7 +1,25 @@
+import { createTapControls } from './voice-controls.js';
 const $ = id => document.getElementById(id);
 let data, selected, pc, channel, microphone, sessionId, startedAt, tick, stopTimer, wakeLock, pendingStart;
 let turns = [], transcriptItems = new Map(), muted = false, stopping = false, starting = false;
 let noticeTimer;
+let tapControls, inputMode = 'handsfree', responseInProgress = false, audioPlaying = false;
+
+function sendEvent(event) {
+  if (channel?.readyState !== 'open') return;
+  if (event.type === 'response.create') responseInProgress = true;
+  channel.send(JSON.stringify(event));
+}
+function interruptTutor() {
+  if (responseInProgress) sendEvent({ type: 'response.cancel' });
+  if (audioPlaying) sendEvent({ type: 'output_audio_buffer.clear' });
+}
+function readyStatus() {
+  if (tapControls?.listening) return 'Listening · tap when you’re finished';
+  if (audioPlaying || responseInProgress) return 'Your tutor is speaking…';
+  if (inputMode === 'tap') return 'Your turn · tap to speak';
+  return muted ? 'Microphone muted' : 'Your turn · take your time';
+}
 
 function notice(message) { $('notice').textContent = message; $('notice').hidden = false; clearTimeout(noticeTimer); noticeTimer = setTimeout(() => $('notice').hidden = true, 8000); }
 async function api(path, options = {}) {
@@ -65,20 +83,23 @@ function updateTranscript(id, role, content, append = false) {
 }
 function sendHelp(message) {
   if (channel?.readyState !== 'open') return;
-  channel.send(JSON.stringify({ type: 'response.cancel' }));
+  tapControls?.discard();
+  interruptTutor();
   channel.send(JSON.stringify({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: message }] } }));
   turns.push({ role: 'user', text: `[Help button used: ${message}]` });
-  channel.send(JSON.stringify({ type: 'response.create' }));
+  sendEvent({ type: 'response.create' });
 }
 function onEvent(event) {
   let e; try { e = JSON.parse(event.data); } catch { return; }
   if (e.type === 'session.created') {
     $('voice-status').textContent = 'Connected · your tutor is here'; $('mute').disabled = false; $('orb').classList.add('active');
-    channel.send(JSON.stringify({ type: 'response.create' }));
+    sendEvent({ type: 'response.create' });
   }
-  if (e.type === 'input_audio_buffer.speech_started') $('voice-status').textContent = 'Listening to you…';
-  if (e.type === 'response.created') $('voice-status').textContent = 'Your tutor is responding…';
-  if (e.type === 'response.done') $('voice-status').textContent = muted ? 'Microphone muted' : 'Your turn · take your time';
+  if (e.type === 'input_audio_buffer.speech_started' && inputMode === 'handsfree') $('voice-status').textContent = 'Listening to you…';
+  if (e.type === 'response.created') { responseInProgress = true; $('voice-status').textContent = readyStatus(); }
+  if (e.type === 'response.done') { responseInProgress = false; $('voice-status').textContent = readyStatus(); }
+  if (e.type === 'output_audio_buffer.started') { audioPlaying = true; $('voice-status').textContent = readyStatus(); }
+  if (['output_audio_buffer.stopped', 'output_audio_buffer.cleared'].includes(e.type)) { audioPlaying = false; $('voice-status').textContent = readyStatus(); }
   if (e.type === 'conversation.item.input_audio_transcription.completed') updateTranscript(e.item_id, 'user', e.transcript || '');
   if (e.type === 'response.output_audio_transcript.delta') updateTranscript(e.item_id, 'assistant', e.delta || '', true);
   if (e.type === 'response.output_audio_transcript.done') updateTranscript(e.item_id, 'assistant', e.transcript || '');
@@ -86,6 +107,7 @@ function onEvent(event) {
 }
 function cleanup() {
   clearInterval(tick); clearTimeout(stopTimer); tick = stopTimer = null;
+  tapControls?.close(); tapControls = null; responseInProgress = audioPlaying = false;
   if (channel) { channel.onclose = null; channel.close(); channel = null; }
   if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; }
   microphone?.getTracks().forEach(track => track.stop()); microphone = null;
@@ -98,6 +120,14 @@ async function start() {
   $('lesson-error').hidden = true; $('lesson-error').textContent = '';
   $('end').disabled = false; $('voice-status').textContent = 'Connecting your microphone…'; $('timer').textContent = '00:00';
   $('transcript').replaceChildren(); turns = []; transcriptItems = new Map(); muted = false; $('mute').textContent = 'Mute microphone';
+  inputMode = $('input-mode').value;
+  const manual = inputMode === 'tap';
+  $('live').classList.toggle('tap-mode', manual);
+  $('mute').classList.toggle('primary', manual); $('mute').classList.toggle('secondary', !manual);
+  $('end').classList.toggle('primary', !manual); $('end').classList.toggle('secondary', manual);
+  $('mute').textContent = manual ? 'Tap to speak' : 'Mute microphone';
+  $('mute').setAttribute('aria-pressed', 'false');
+  $('live-caption').textContent = manual ? 'Tap once to speak. Tap again when you’re finished. You control each turn.' : 'Take your time. This is your space to practice.';
   pendingStart = new AbortController();
   try {
     if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error('Voice needs a supported browser over a secure connection. Try current Safari or Chrome.');
@@ -107,6 +137,16 @@ async function start() {
     pc.ontrack = e => { $('remote-audio').srcObject = e.streams[0] || new MediaStream([e.track]); $('remote-audio').play().catch(() => notice('Tap play on the audio control to hear your tutor.')); };
     for (const track of microphone.getTracks()) pc.addTrack(track, microphone);
     channel = pc.createDataChannel('oai-events'); channel.onmessage = onEvent;
+    if (manual) tapControls = createTapControls({
+      send: sendEvent,
+      setMicrophone: enabled => microphone?.getAudioTracks().forEach(track => track.enabled = enabled),
+      interrupt: interruptTutor,
+      changed: (listening, message) => {
+        $('mute').textContent = listening ? 'Finished speaking' : 'Tap to speak';
+        $('mute').setAttribute('aria-pressed', String(listening));
+        $('voice-status').textContent = message || readyStatus();
+      },
+    });
     channel.onclose = () => { if (sessionId && !stopping) endSession('The voice connection closed. Your session has been saved.'); };
     pc.onconnectionstatechange = () => { if (pc?.connectionState === 'failed' && !stopping) endSession('The connection dropped. You can start a fresh session.'); };
     await pc.setLocalDescription(await pc.createOffer());
@@ -115,7 +155,7 @@ async function start() {
       const timeout = setTimeout(() => reject(new Error('Your network took too long to connect. Please try again.')), 10_000);
       pc.addEventListener('icegatheringstatechange', () => { if (pc?.iceGatheringState === 'complete') { clearTimeout(timeout); resolve(); } });
     });
-    const connection = await post('/api/voice/start', { scenario: selected, mode: document.querySelector('input[name=mode]:checked').value, minutes: Number($('minutes').value), sdp: pc.localDescription.sdp }, { signal: pendingStart.signal });
+    const connection = await post('/api/voice/start', { scenario: selected, mode: document.querySelector('input[name=mode]:checked').value, minutes: Number($('minutes').value), inputMode, sdp: pc.localDescription.sdp }, { signal: pendingStart.signal });
     sessionId = connection.id;
     await pc.setRemoteDescription({ type: 'answer', sdp: connection.sdp });
     startedAt = Date.now();
@@ -164,7 +204,13 @@ $('login-form').onsubmit = async e => {
 $('logout').onclick = async () => { if (sessionId) await endSession(); try { await post('/api/logout'); cleanup(); $('app').hidden = true; $('login').hidden = false; } catch (e) { notice(e.message); } };
 $('start').onclick = start;
 $('end').onclick = () => endSession();
-$('mute').onclick = () => { muted = !muted; microphone?.getAudioTracks().forEach(t => t.enabled = !muted); $('mute').textContent = muted ? 'Unmute microphone' : 'Mute microphone'; $('mute').setAttribute('aria-pressed', String(muted)); $('voice-status').textContent = muted ? 'Microphone muted' : 'Your turn · take your time'; };
+$('mute').onclick = () => {
+  if (tapControls) { tapControls.toggle(); return; }
+  muted = !muted; microphone?.getAudioTracks().forEach(t => t.enabled = !muted);
+  $('mute').textContent = muted ? 'Unmute microphone' : 'Mute microphone'; $('mute').setAttribute('aria-pressed', String(muted)); $('voice-status').textContent = readyStatus();
+};
+try { $('input-mode').value = localStorage.getItem('speaking-controls') === 'tap' ? 'tap' : 'handsfree'; } catch { /* Private browsing can restrict local storage. */ }
+$('input-mode').onchange = () => { try { localStorage.setItem('speaking-controls', $('input-mode').value); } catch { /* Preference is optional. */ } };
 $('back').onclick = () => { if (!sessionId && !starting) view('home'); };
 $('practice-again').onclick = () => openLesson(selected);
 $('review-home').onclick = () => view('home');

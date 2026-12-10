@@ -52,6 +52,8 @@
           <h2>Make yourself comfortable.</h2><p>Hear a little English guidance, then practice in Spanish. Ask for help whenever you need it.</p>
           <fieldset><legend>How would you like to practice?</legend><div class="choices"><label><input type="radio" name="mode" value="learn" checked><span>Learn & practice<small>English guidance, Spanish exchanges</small></span></label><label><input type="radio" name="mode" value="conversation"><span>Try a conversation<small>More Spanish, help when you need it</small></span></label></div></fieldset>
           <label for="minutes">Time for yourself</label><select id="minutes"><option value="10">About 10 minutes</option><option value="15" selected>About 15 minutes</option><option value="20">About 20 minutes</option></select>
+          <label for="input-mode" class="control-label">Speaking controls</label><select id="input-mode" aria-describedby="input-mode-help"><option value="handsfree">Hands-free conversation</option><option value="tap">Tap to speak · for noisy places</option></select>
+          <p id="input-mode-help" class="privacy-note">Background noise interrupting? Choose tap to speak. Tap once to answer and again when you’re finished. Your microphone stays muted between answers.</p>
           <button id="start" class="primary start-button">Start speaking</button>
           <p id="lesson-error" class="error" role="alert" hidden></p>
           <p id="voice-unavailable" class="error" hidden>Voice setup isn’t finished yet. Your phrase kit is available below.</p>

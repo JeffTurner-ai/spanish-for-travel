@@ -8,7 +8,7 @@ import { scenarios, recovery, lessonInstructions } from './lib/scenarios.mjs';
 import { voiceFailure } from './lib/provider-error.mjs';
 
 const root = fileURLToPath(new URL('./public/', import.meta.url));
-const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'], '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'] };
+const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/voice-controls.js': ['voice-controls.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'], '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'] };
 const problem = (status, message) => Object.assign(new Error(message), { status });
 
 export async function createApp(config = {}) {
@@ -95,13 +95,15 @@ export async function createApp(config = {}) {
         if (!env.OPENAI_API_KEY) throw problem(503, 'Voice is not configured yet. Add the OpenAI key in the hosting settings.');
         const input = await body(req);
         const scenario = scenarios.find(s => s.id === input.scenario);
+        const inputMode = input.inputMode ?? 'handsfree';
+        if (!['handsfree', 'tap'].includes(inputMode)) throw problem(400, 'Choose hands-free or tap-to-speak controls.');
         if (!scenario || !['learn', 'conversation'].includes(input.mode) || ![10, 15, 20].includes(input.minutes) || typeof input.sdp !== 'string' || !input.sdp.startsWith('v=0') || input.sdp.length > 65_536) throw problem(400, 'Please choose a valid lesson and allow microphone access.');
         const row = store.reserve(scenario.id, input.mode, input.minutes, dailyLimit);
         try {
           const progress = store.list().filter(s => s.scenario === scenario.id && s.review).map(s => s.review);
           const form = new FormData(); form.set('sdp', input.sdp);
           form.set('session', JSON.stringify({ type: 'realtime', model: env.VOICE_MODEL || 'gpt-realtime-2.1', instructions: lessonInstructions(scenario, { ...input, progress }),
-            audio: { input: { transcription: { model: 'gpt-4o-mini-transcribe' }, turn_detection: { type: 'semantic_vad', eagerness: 'low' } }, output: { voice: 'marin' } } }));
+            audio: { input: { noise_reduction: { type: 'near_field' }, transcription: { model: 'gpt-4o-mini-transcribe' }, turn_detection: inputMode === 'tap' ? null : { type: 'semantic_vad', eagerness: 'low' } }, output: { voice: 'marin' } } }));
           const result = await fetcher('https://api.openai.com/v1/realtime/calls', { method: 'POST', headers: providerHeaders(), body: form, signal: AbortSignal.timeout(35_000) });
           if (!result.ok) {
             const failure = await voiceFailure(result);

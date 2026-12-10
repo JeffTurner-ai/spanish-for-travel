@@ -6,6 +6,7 @@ A mobile-first, private Spanish speaking practice app. Brief English explanation
 
 - Restaurant, hotel and directions scenarios using a shared lesson format.
 - Live speech-to-speech practice, with learn/practice and conversation modes.
+- Hands-free or tap-to-speak controls for noisy places, plus input noise filtering.
 - Requests for slower speech, repetition and English clarification.
 - Optional phrase references and conversation text.
 - Session reviews and situation-specific context for the next lesson.
@@ -54,6 +55,7 @@ An AI review is an estimate based on the transcript, not pronunciation grading o
 - A single active session is allowed. Default limit: 12 session starts per UTC day, configurable using `MAX_DAILY_SESSIONS` (1–50).
 - Session cutoff is the selected time plus a two-minute grace period, capped at 20 minutes. The server schedules a provider hangup; application restarts also terminate previously active calls. A service outage may prevent immediate hangup, so configure provider-side project limits as well.
 - Practice stops when the page goes into the background. Keep the screen open; audio is not designed for background use or phone lock.
+- In noisy places, choose **Tap to speak** before starting. Tap once to open the microphone for your answer and again when finished. Between answers, the transmitted microphone track is muted and automatic turn detection is disabled. Background sound during an answer can still be heard, so a quieter setting or suitable headset can help. This mode does not promise to remove all background voices.
 - Daily limits and time limits control usage; they are **not** a dollar-denominated spending guarantee. OpenAI bills API use separately from hosting.
 - The app stores session metadata and short reviews on its persistent disk. Raw audio and full transcripts are not stored by the app; transcripts are sent to OpenAI for review with `store: false`. Provider retention remains governed by the API account's policies.
 - History is retained until the operator removes it; this first release has no in-app deletion control. The UI loads recent sessions, while export includes all stored non-failed sessions.

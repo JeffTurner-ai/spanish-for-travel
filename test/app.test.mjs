@@ -77,6 +77,8 @@ test('voice setup stays server-controlled; review is saved once and reloaded', a
   const connection = await started.json();
   const config = JSON.parse(calls[0].init.body.get('session'));
   assert.match(config.instructions, /patient waiter/);
+  assert.equal(config.audio.input.noise_reduction.type, 'near_field');
+  assert.equal(config.audio.input.turn_detection.type, 'semantic_vad');
   assert.equal((await request('/api/voice/start', offer, cookie)).status, 409);
   const ended = await request(`/api/sessions/${connection.id}/end`, { turns: [{ role: 'user', text: 'Agua con gas, por favor.' }] }, cookie);
   assert.equal(ended.status, 200);
@@ -117,6 +119,15 @@ test('temporary request limits are distinguished from exhausted credits', async 
   const response = await request('/api/voice/start', offer, cookie);
   assert.equal(response.status, 429);
   assert.match((await response.json()).error, /Wait a minute/);
+});
+test('tap-to-speak disables automatic turns while invalid modes are rejected', async t => {
+  const { request, cookie, calls } = await fixture(t);
+  assert.equal((await request('/api/voice/start', { ...offer, inputMode: 'unknown' }, cookie)).status, 400);
+  const response = await request('/api/voice/start', { ...offer, inputMode: 'tap' }, cookie);
+  assert.equal(response.status, 201);
+  const config = JSON.parse(calls[0].init.body.get('session'));
+  assert.equal(config.audio.input.turn_detection, null);
+  assert.equal(config.audio.input.noise_reduction.type, 'near_field');
 });
 test('repeated failed login attempts are throttled', async t => {
   const { request } = await fixture(t);
