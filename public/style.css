@@ -4,4 +4,21 @@
 .control-label{margin-top:24px}.tap-mode .voice-actions{flex-direction:column}.tap-mode #mute[aria-pressed=true]{background:#a74635}.tap-mode #mute{min-height:60px;font-size:1.05rem}
 .violet{background:#ede5f5;color:#75518d}.journey-list{padding-left:22px;color:var(--muted);font-size:.9rem;line-height:1.5}.journey-list li{padding:8px 0 8px 4px}.journey-list strong{display:block;color:var(--ink);font-weight:600}.journey-list span{display:block;margin-top:4px}#party-options{margin:20px 0}#phrase-list section h3{margin:26px 0 4px;font-size:1.05rem}#focus-options{margin-top:24px}.scenario-list{grid-template-columns:repeat(2,1fr)}
 @media(max-width:650px){.scenario-list{grid-template-columns:1fr}}
+
+/* Keep the landing page compact without changing the lesson screens. */
+main:has(> #home-view:not([hidden])){padding-top:28px}
+.intro .eyebrow{margin-bottom:12px}
+.intro h1{margin-bottom:14px}
+.intro>p:last-child{line-height:1.5;margin-bottom:20px}
+.next-session{padding:28px;margin:24px 0 28px}
+#home-view .section-heading{margin-top:22px}
+@media(max-width:650px){
+  main:has(> #home-view:not([hidden])){padding-top:20px}
+  .intro h1{font-size:clamp(2rem,10vw,2.75rem);line-height:1.08}
+  .intro>p:last-child{font-size:1rem;letter-spacing:-.02em}
+  .next-session{padding:22px 20px;margin:20px 0 24px;min-height:220px}
+  .next-session>div:first-child{max-width:100%}
+  .table-art{opacity:.3}
+  .scenario-card{padding-top:18px;padding-bottom:18px;min-height:128px}
+}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
