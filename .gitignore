@@ -6,3 +6,10 @@ data/
 *.sqlite*
 .DS_Store
 coverage/
+# Personal planning documents stay local to this workspace.
+START HERE.md
+PRODUCT REQUIREMENTS.md
+LEARNING METHODOLOGY.md
+AI INSTRUCTIONS.md
+TECHNICAL ARCHITECTURE.md
+RELEASE NOTES.md
