@@ -4,7 +4,9 @@ A mobile-first, private Spanish speaking practice app. Brief English explanation
 
 ## First release
 
-- Restaurant, hotel and directions scenarios using a shared lesson format.
+- Full restaurant visit, catching up with developer colleagues in Argentina, hotel and directions scenarios using a shared lesson format.
+- Restaurant stages cover arrival, seating, waiter greetings/drinks, menu explanations, food ordering, more bread/water, the bill, payment and goodbye. Choose the full visit or one stage and a table for one to six people. A fictional practice menu supports asking what a dish is or what it contains.
+- Catch-up stages cover greetings, family, work, your own news, and weekend plans/goodbye, with gradual exposure to familiar Argentine expressions. Colleague and project details are fictional.
 - Live speech-to-speech practice, with learn/practice and conversation modes.
 - Hands-free or tap-to-speak controls for noisy places, plus input noise filtering.
 - Requests for slower speech, repetition and English clarification.
@@ -80,3 +82,5 @@ Automated tests use mocked provider responses. They do not verify actual model a
 `GET /healthz` checks the running service and database, not OpenAI access. The server binds to Render's `PORT`. Preserve the disk and secrets when rolling back an application deploy. Do not restore an older database snapshot as an incidental code rollback. One instance only: this SQLite deployment is intentionally not horizontally scaled.
 
 Scenario content lives in `lib/scenarios.mjs`. Add goals, phrases, likely questions and variations there, keeping shared tutoring rules in `lessonInstructions`. AI-generated custom scenarios, spaced review scheduling, destination personalization and offline travel mode are future work.
+
+Detailed restaurant and catch-up content lives in `lib/restaurant.mjs` and `lib/catching-up.mjs`. Sessions record their chosen stage. A non-destructive startup migration marks older sessions `general`, preserving their reviews without implying a full visit was practiced. Saved reviews inform future practice; there is no per-word mastery algorithm or automatic stage-promotion system yet.

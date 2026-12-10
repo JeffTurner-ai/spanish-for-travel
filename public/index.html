@@ -50,6 +50,12 @@
         <p id="lesson-category" class="eyebrow"></p><h1 id="lesson-title"></h1><p id="lesson-goal" class="lesson-goal"></p>
         <div id="setup" class="setup-card">
           <h2>Make yourself comfortable.</h2><p>Hear a little English guidance, then practice in Spanish. Ask for help whenever you need it.</p>
+          <div id="focus-options" hidden>
+            <label for="lesson-stage">Practice focus</label><select id="lesson-stage" aria-describedby="stage-help"></select>
+            <p id="stage-help" class="privacy-note"></p>
+            <details id="journey-panel"><summary>What you’ll practice</summary><ol id="journey-list" class="journey-list"></ol></details>
+          </div>
+          <div id="party-options" hidden><label for="party-size">People at your table</label><select id="party-size"><option value="1">Just me</option><option value="2" selected>2 people</option><option value="3">3 people</option><option value="4">4 people</option><option value="5">5 people</option><option value="6">6 people</option></select></div>
           <fieldset><legend>How would you like to practice?</legend><div class="choices"><label><input type="radio" name="mode" value="learn" checked><span>Learn & practice<small>English guidance, Spanish exchanges</small></span></label><label><input type="radio" name="mode" value="conversation"><span>Try a conversation<small>More Spanish, help when you need it</small></span></label></div></fieldset>
           <label for="minutes">Time for yourself</label><select id="minutes"><option value="10">About 10 minutes</option><option value="15" selected>About 15 minutes</option><option value="20">About 20 minutes</option></select>
           <label for="input-mode" class="control-label">Speaking controls</label><select id="input-mode" aria-describedby="input-mode-help"><option value="handsfree">Hands-free conversation</option><option value="tap">Tap to speak · for noisy places</option></select>
@@ -70,6 +76,7 @@
           <details><summary>Show conversation text</summary><div id="transcript" class="transcript" aria-live="off"></div></details>
         </div>
         <details id="lesson-phrases" class="phrase-panel"><summary>Useful phrases for this situation</summary><p class="muted">Optional reference. You never need to spell these.</p><div id="phrase-list"></div></details>
+        <details id="practice-menu" class="phrase-panel" hidden><summary>The practice menu</summary><p class="muted">A fictional menu for this lesson. Imagine pointing to a dish and asking what it is.</p><div id="menu-list"></div></details>
       </section>
       <section id="review-view" hidden><p class="eyebrow">ONE CONVERSATION FURTHER</p><h1>You showed up.<br><em>That’s a good start.</em></h1><div id="review-content" class="review-card"></div><button id="practice-again" class="primary">Practice again</button><button id="review-home" class="secondary">All situations</button></section>
     </main>

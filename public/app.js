@@ -46,7 +46,7 @@ function renderHome() {
   $('practice-count').textContent = reviewed.length ? `${reviewed.length} session${reviewed.length === 1 ? '' : 's'} practiced` : 'A good place to begin';
   const next = data.scenarios.find(s => s.id === reviewed[0]?.scenario) || data.scenarios[0];
   $('next-heading').textContent = next.title;
-  $('next-description').textContent = reviewed[0]?.review.next || 'Order something you love. We’ll take it one exchange at a time.';
+  $('next-description').textContent = reviewed[0]?.review.next || 'From a table at the door to paying the bill. Take it one exchange at a time.';
   $('continue').onclick = () => openLesson(next.id);
   $('scenario-list').replaceChildren(...data.scenarios.map(s => {
     const button = text('button', '', 'scenario-card');
@@ -59,7 +59,9 @@ function renderHome() {
   $('recent-section').hidden = !data.sessions.length;
   $('recent-list').replaceChildren(...data.sessions.slice(0, 5).map(s => {
     const row = text('div', '', 'recent-item');
-    const name = data.scenarios.find(x => x.id === s.scenario)?.title || s.scenario;
+    const scenario = data.scenarios.find(x => x.id === s.scenario);
+    const stageName = scenario?.stages?.find(x => x.id === s.stage)?.title;
+    const name = `${scenario?.title || s.scenario}${stageName ? ` · ${stageName}` : ''}`;
     const button = text('button', name, 'text-button');
     button.onclick = () => { selected = s.scenario; showReview(s.review || { summary: 'This session ended without a review.', strengths: [], practice: [], next: 'Try another supported session.', evidence: 'No assessment was saved.' }); };
     row.append(button, text('span', ` · ${new Date(s.started).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`, 'muted'), text('p', s.review?.summary || 'Session started; no review yet.'));
@@ -72,7 +74,35 @@ function openLesson(id) {
   $('setup').hidden = false; $('live').hidden = true; $('lesson-phrases').open = false;
   $('lesson-error').hidden = true; $('lesson-error').textContent = '';
   $('start').disabled = !data.voiceReady; $('voice-unavailable').hidden = data.voiceReady;
-  phrases($('phrase-list'), s.phrases); view('lesson');
+  $('focus-options').hidden = !s.stages;
+  $('party-options').hidden = id !== 'restaurant';
+  $('journey-panel').open = false;
+  $('practice-menu').hidden = !s.menu; $('practice-menu').open = false;
+  if (s.stages) {
+    $('lesson-stage').replaceChildren(...[{ id: 'full', title: s.fullLabel }, ...s.stages].map(stage => { const option = text('option', stage.title); option.value = stage.id; return option; }));
+    $('journey-list').replaceChildren(...s.stages.map(stage => { const li = text('li', ''); li.append(text('strong', stage.title), text('span', stage.goal)); return li; }));
+    $('minutes').value = id === 'restaurant' ? '20' : '15';
+  }
+  $('menu-list').replaceChildren(...(s.menu || []).map(dish => { const row = text('div', '', 'phrase-row'); row.append(text('strong', dish.name), text('span', dish.meaning)); return row; }));
+  updateFocus(); view('lesson');
+}
+function updateFocus() {
+  const s = data.scenarios.find(s => s.id === selected);
+  const stage = s.stages?.find(stage => stage.id === $('lesson-stage').value);
+  $('lesson-goal').textContent = stage?.goal || s.goal;
+  $('stage-help').textContent = stage?.goal || (selected === 'restaurant' ? 'Start at the entrance and move through the visit. Choose one part above for a shorter, focused lesson.' : 'Start with a greeting and build a friendly conversation. Choose one topic above to focus your practice.');
+  const partyWord = s.partyNumbers?.[Number($('party-size').value) - 1];
+  const displayEntries = entries => entries.map(([spanish, english]) => {
+    if (partyWord) spanish = spanish.replace('para dos', `para ${partyWord}`);
+    if (partyWord && english === 'A table for two, please.') english = `A table for ${$('party-size').value}, please.`;
+    if (partyWord === 'uno' && spanish === 'No tenemos reserva.') { spanish = 'No tengo reserva.'; english = 'I don’t have a reservation.'; }
+    if (partyWord === 'uno' && spanish === 'Sí, tenemos una reserva.') { spanish = 'Sí, tengo una reserva.'; english = 'Yes, I have a reservation.'; }
+    return [spanish, english];
+  });
+  $('phrase-list').replaceChildren();
+  if (s.stages && !stage) {
+    for (const part of s.stages) { const section = document.createElement('section'); section.append(text('h3', part.title)); const list = document.createElement('div'); phrases(list, displayEntries(part.phrases)); section.append(list); $('phrase-list').append(section); }
+  } else phrases($('phrase-list'), displayEntries(stage?.phrases || s.phrases));
 }
 function updateTranscript(id, role, content, append = false) {
   let item = transcriptItems.get(id);
@@ -155,7 +185,8 @@ async function start() {
       const timeout = setTimeout(() => reject(new Error('Your network took too long to connect. Please try again.')), 10_000);
       pc.addEventListener('icegatheringstatechange', () => { if (pc?.iceGatheringState === 'complete') { clearTimeout(timeout); resolve(); } });
     });
-    const connection = await post('/api/voice/start', { scenario: selected, mode: document.querySelector('input[name=mode]:checked').value, minutes: Number($('minutes').value), inputMode, sdp: pc.localDescription.sdp }, { signal: pendingStart.signal });
+    const scenario = data.scenarios.find(s => s.id === selected);
+    const connection = await post('/api/voice/start', { scenario: selected, stage: scenario.stages ? $('lesson-stage').value : 'general', partySize: Number($('party-size').value), mode: document.querySelector('input[name=mode]:checked').value, minutes: Number($('minutes').value), inputMode, sdp: pc.localDescription.sdp }, { signal: pendingStart.signal });
     sessionId = connection.id;
     await pc.setRemoteDescription({ type: 'answer', sdp: connection.sdp });
     startedAt = Date.now();
@@ -203,6 +234,8 @@ $('login-form').onsubmit = async e => {
 };
 $('logout').onclick = async () => { if (sessionId) await endSession(); try { await post('/api/logout'); cleanup(); $('app').hidden = true; $('login').hidden = false; } catch (e) { notice(e.message); } };
 $('start').onclick = start;
+$('lesson-stage').onchange = updateFocus;
+$('party-size').onchange = updateFocus;
 $('end').onclick = () => endSession();
 $('mute').onclick = () => {
   if (tapControls) { tapControls.toggle(); return; }

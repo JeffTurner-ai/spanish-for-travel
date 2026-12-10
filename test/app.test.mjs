@@ -66,7 +66,7 @@ test('private APIs reject unsigned requests and cross-site writes; secrets never
   assert.equal((await request('/api/voice/start', offer, cookie, 'https://unrelated.example')).status, 403);
   const response = await request('/api/bootstrap', undefined, cookie);
   const body = await response.json();
-  assert.equal(body.scenarios.length, 3);
+  assert.equal(body.scenarios.length, 4);
   assert.equal(JSON.stringify(body).includes('test-only-not-a-real-key'), false);
   assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
 });
@@ -128,6 +128,28 @@ test('tap-to-speak disables automatic turns while invalid modes are rejected', a
   const config = JSON.parse(calls[0].init.body.get('session'));
   assert.equal(config.audio.input.turn_detection, null);
   assert.equal(config.audio.input.noise_reduction.type, 'near_field');
+});
+test('restaurant focus and group size are validated, supplied to voice and saved for later context', async t => {
+  const { request, cookie, calls, app } = await fixture(t);
+  assert.equal((await request('/api/voice/start', { ...offer, stage: 'not-a-stage' }, cookie)).status, 400);
+  assert.equal((await request('/api/voice/start', { ...offer, partySize: 0 }, cookie)).status, 400);
+  assert.equal((await request('/api/voice/start', { ...offer, partySize: 7 }, cookie)).status, 400);
+  assert.equal(calls.length, 0);
+  const response = await request('/api/voice/start', { ...offer, stage: 'arrival', partySize: 4 }, cookie);
+  assert.equal(response.status, 201);
+  const { id } = await response.json();
+  const config = JSON.parse(calls[0].init.body.get('session'));
+  assert.match(config.instructions, /Practice focus: Arriving & asking for a table/);
+  assert.match(config.instructions, /party of 4/);
+  assert.equal(app.store.get(id).stage, 'arrival');
+});
+test('Argentina catch-up can start as a focused work conversation', async t => {
+  const { request, cookie, calls } = await fixture(t);
+  const response = await request('/api/voice/start', { ...offer, scenario: 'catching-up', stage: 'work' }, cookie);
+  assert.equal(response.status, 201);
+  const config = JSON.parse(calls[0].init.body.get('session'));
+  assert.match(config.instructions, /Practice focus: How work has been going/);
+  assert.match(config.instructions, /Argentina catch-up context/);
 });
 test('repeated failed login attempts are throttled', async t => {
   const { request } = await fixture(t);
