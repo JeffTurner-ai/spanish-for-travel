@@ -1,0 +1,180 @@
+const $ = id => document.getElementById(id);
+let data, selected, pc, channel, microphone, sessionId, startedAt, tick, stopTimer, wakeLock, pendingStart;
+let turns = [], transcriptItems = new Map(), muted = false, stopping = false, starting = false;
+let noticeTimer;
+
+function notice(message) { $('notice').textContent = message; $('notice').hidden = false; clearTimeout(noticeTimer); noticeTimer = setTimeout(() => $('notice').hidden = true, 8000); }
+async function api(path, options = {}) {
+  const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } });
+  const result = await response.json();
+  if (!response.ok) {
+    if (response.status === 401 && path !== '/api/login') { $('app').hidden = true; $('login').hidden = false; }
+    throw new Error(result.error || 'Something went wrong. Please try again.');
+  }
+  return result;
+}
+const post = (path, value = {}, options = {}) => api(path, { method: 'POST', body: JSON.stringify(value), ...options });
+function text(tag, value, className) { const el = document.createElement(tag); el.textContent = value; if (className) el.className = className; return el; }
+function view(name) {
+  for (const key of ['home', 'lesson', 'review']) $(`${key}-view`).hidden = key !== name;
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+function phrases(container, entries) {
+  container.replaceChildren(...entries.map(([spanish, english]) => { const row = text('div', '', 'phrase-row'); row.append(text('strong', spanish), text('span', english)); return row; }));
+}
+async function refresh() { data = await api('/api/bootstrap'); renderHome(); }
+function renderHome() {
+  const reviewed = data.sessions.filter(s => s.review);
+  $('practice-count').textContent = reviewed.length ? `${reviewed.length} session${reviewed.length === 1 ? '' : 's'} practiced` : 'A good place to begin';
+  const next = data.scenarios.find(s => s.id === reviewed[0]?.scenario) || data.scenarios[0];
+  $('next-heading').textContent = next.title;
+  $('next-description').textContent = reviewed[0]?.review.next || 'Order something you love. We’ll take it one exchange at a time.';
+  $('continue').onclick = () => openLesson(next.id);
+  $('scenario-list').replaceChildren(...data.scenarios.map(s => {
+    const button = text('button', '', 'scenario-card');
+    button.append(text('span', s.symbol, `scenario-symbol ${s.color}`), text('span', s.category, 'eyebrow'), text('h3', s.title), text('p', s.description));
+    const count = reviewed.filter(r => r.scenario === s.id).length;
+    button.append(text('span', count ? `${count} session${count === 1 ? '' : 's'} · Keep practicing` : 'Beginner friendly · English support', 'small-label'));
+    button.onclick = () => openLesson(s.id); return button;
+  }));
+  phrases($('recovery-list'), data.recovery);
+  $('recent-section').hidden = !data.sessions.length;
+  $('recent-list').replaceChildren(...data.sessions.slice(0, 5).map(s => {
+    const row = text('div', '', 'recent-item');
+    const name = data.scenarios.find(x => x.id === s.scenario)?.title || s.scenario;
+    const button = text('button', name, 'text-button');
+    button.onclick = () => { selected = s.scenario; showReview(s.review || { summary: 'This session ended without a review.', strengths: [], practice: [], next: 'Try another supported session.', evidence: 'No assessment was saved.' }); };
+    row.append(button, text('span', ` · ${new Date(s.started).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`, 'muted'), text('p', s.review?.summary || 'Session started; no review yet.'));
+    return row;
+  }));
+}
+function openLesson(id) {
+  selected = id; const s = data.scenarios.find(s => s.id === id);
+  $('lesson-category').textContent = s.category; $('lesson-title').textContent = s.title; $('lesson-goal').textContent = s.goal;
+  $('setup').hidden = false; $('live').hidden = true; $('lesson-phrases').open = false;
+  $('start').disabled = !data.voiceReady; $('voice-unavailable').hidden = data.voiceReady;
+  phrases($('phrase-list'), s.phrases); view('lesson');
+}
+function updateTranscript(id, role, content, append = false) {
+  let item = transcriptItems.get(id);
+  if (!item) { item = { role, text: '' }; transcriptItems.set(id, item); turns.push(item); }
+  item.text = append ? item.text + content : content;
+  $('transcript').replaceChildren(...turns.map(t => { const p = text('p', ''); p.append(text('strong', t.role === 'user' ? 'You' : 'Your tutor'), document.createTextNode(t.text)); return p; }));
+  $('transcript').scrollTop = $('transcript').scrollHeight;
+}
+function sendHelp(message) {
+  if (channel?.readyState !== 'open') return;
+  channel.send(JSON.stringify({ type: 'response.cancel' }));
+  channel.send(JSON.stringify({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: message }] } }));
+  turns.push({ role: 'user', text: `[Help button used: ${message}]` });
+  channel.send(JSON.stringify({ type: 'response.create' }));
+}
+function onEvent(event) {
+  let e; try { e = JSON.parse(event.data); } catch { return; }
+  if (e.type === 'session.created') {
+    $('voice-status').textContent = 'Connected · your tutor is here'; $('mute').disabled = false; $('orb').classList.add('active');
+    channel.send(JSON.stringify({ type: 'response.create' }));
+  }
+  if (e.type === 'input_audio_buffer.speech_started') $('voice-status').textContent = 'Listening to you…';
+  if (e.type === 'response.created') $('voice-status').textContent = 'Your tutor is responding…';
+  if (e.type === 'response.done') $('voice-status').textContent = muted ? 'Microphone muted' : 'Your turn · take your time';
+  if (e.type === 'conversation.item.input_audio_transcription.completed') updateTranscript(e.item_id, 'user', e.transcript || '');
+  if (e.type === 'response.output_audio_transcript.delta') updateTranscript(e.item_id, 'assistant', e.delta || '', true);
+  if (e.type === 'response.output_audio_transcript.done') updateTranscript(e.item_id, 'assistant', e.transcript || '');
+  if (e.type === 'error' && e.error?.code !== 'response_cancel_not_active') notice('The voice service reported a problem. If the conversation has stopped, end this session and try again.');
+}
+function cleanup() {
+  clearInterval(tick); clearTimeout(stopTimer); tick = stopTimer = null;
+  if (channel) { channel.onclose = null; channel.close(); channel = null; }
+  if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; }
+  microphone?.getTracks().forEach(track => track.stop()); microphone = null;
+  $('remote-audio').srcObject = null; $('orb').classList.remove('active');
+  wakeLock?.release().catch(() => {}); wakeLock = null;
+}
+async function start() {
+  if (starting || sessionId || stopping) return;
+  starting = true; $('start').disabled = true; $('setup').hidden = true; $('live').hidden = false; $('mute').disabled = true;
+  $('end').disabled = false; $('voice-status').textContent = 'Connecting your microphone…'; $('timer').textContent = '00:00';
+  $('transcript').replaceChildren(); turns = []; transcriptItems = new Map(); muted = false; $('mute').textContent = 'Mute microphone';
+  pendingStart = new AbortController();
+  try {
+    if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error('Voice needs a supported browser over a secure connection. Try current Safari or Chrome.');
+    microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    if (pendingStart.signal.aborted) { cleanup(); return; }
+    pc = new RTCPeerConnection();
+    pc.ontrack = e => { $('remote-audio').srcObject = e.streams[0] || new MediaStream([e.track]); $('remote-audio').play().catch(() => notice('Tap play on the audio control to hear your tutor.')); };
+    for (const track of microphone.getTracks()) pc.addTrack(track, microphone);
+    channel = pc.createDataChannel('oai-events'); channel.onmessage = onEvent;
+    channel.onclose = () => { if (sessionId && !stopping) endSession('The voice connection closed. Your session has been saved.'); };
+    pc.onconnectionstatechange = () => { if (pc?.connectionState === 'failed' && !stopping) endSession('The connection dropped. You can start a fresh session.'); };
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise((resolve, reject) => {
+      if (pc.iceGatheringState === 'complete') return resolve();
+      const timeout = setTimeout(() => reject(new Error('Your network took too long to connect. Please try again.')), 10_000);
+      pc.addEventListener('icegatheringstatechange', () => { if (pc?.iceGatheringState === 'complete') { clearTimeout(timeout); resolve(); } });
+    });
+    const connection = await post('/api/voice/start', { scenario: selected, mode: document.querySelector('input[name=mode]:checked').value, minutes: Number($('minutes').value), sdp: pc.localDescription.sdp }, { signal: pendingStart.signal });
+    sessionId = connection.id;
+    await pc.setRemoteDescription({ type: 'answer', sdp: connection.sdp });
+    startedAt = Date.now();
+    tick = setInterval(() => { const seconds = Math.floor((Date.now() - startedAt) / 1000); $('timer').textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`; }, 1000);
+    stopTimer = setTimeout(() => endSession('Your session time is up. You can start another round whenever you like.'), Math.max(1000, connection.expires - Date.now() - 2000));
+    if (navigator.wakeLock) wakeLock = await navigator.wakeLock.request('screen').catch(() => null);
+  } catch (error) {
+    if (sessionId) { await endSession(error.message); }
+    else { cleanup(); $('setup').hidden = false; $('live').hidden = true; if (error.name !== 'AbortError') notice(error.name === 'NotAllowedError' ? 'Microphone access was declined. Allow it in your browser’s settings and try again.' : error.message); }
+  } finally { starting = false; pendingStart = null; $('start').disabled = !data.voiceReady; }
+}
+async function endSession(message) {
+  if (stopping) return;
+  if (!sessionId) { pendingStart?.abort(); cleanup(); $('setup').hidden = false; $('live').hidden = true; return; }
+  stopping = true; const id = sessionId; sessionId = null;
+  $('end').disabled = true; cleanup();
+  view('review'); $('review-content').replaceChildren(text('p', 'Saving your practice and preparing a short review…')); $('practice-again').disabled = true;
+  if (message) notice(message);
+  try { const result = await post(`/api/sessions/${id}/end`, { turns }); showReview(result.review); await refresh(); }
+  catch (error) {
+    $('review-content').replaceChildren(text('p', 'The review could not be saved. Your microphone is off.'), text('p', error.message, 'muted'));
+    const retry = text('button', 'Retry saving review', 'secondary');
+    retry.onclick = async () => { retry.disabled = true; try { const result = await post(`/api/sessions/${id}/end`, { turns }); showReview(result.review); await refresh(); } catch (e) { notice(e.message); retry.disabled = false; } };
+    $('review-content').append(retry);
+  } finally { stopping = false; $('practice-again').disabled = false; }
+}
+function showReview(review) {
+  view('review'); const container = $('review-content'); container.replaceChildren(text('p', review.summary));
+  for (const [title, entries] of [['What went well', review.strengths], ['Worth another try', review.practice]]) {
+    if (!entries?.length) continue;
+    const ul = document.createElement('ul'); ul.append(...entries.map(entry => text('li', entry))); container.append(text('h2', title), ul);
+  }
+  container.append(text('h2', 'Your next small step'), text('p', review.next), text('p', `${review.source === 'ai-estimate' ? 'AI estimate based on the conversation transcript. ' : ''}${review.evidence}`, 'evidence'));
+}
+$('login-form').onsubmit = async e => {
+  e.preventDefault(); const button = e.target.querySelector('button'); button.disabled = true; $('login-error').textContent = '';
+  try { await post('/api/login', { password: $('password').value }); $('password').value = ''; await refresh(); $('login').hidden = true; $('app').hidden = false; view('home'); }
+  catch (error) { $('login-error').textContent = error.message; } finally { button.disabled = false; }
+};
+$('logout').onclick = async () => { if (sessionId) await endSession(); try { await post('/api/logout'); cleanup(); $('app').hidden = true; $('login').hidden = false; } catch (e) { notice(e.message); } };
+$('start').onclick = start;
+$('end').onclick = () => endSession();
+$('mute').onclick = () => { muted = !muted; microphone?.getAudioTracks().forEach(t => t.enabled = !muted); $('mute').textContent = muted ? 'Unmute microphone' : 'Mute microphone'; $('mute').setAttribute('aria-pressed', String(muted)); $('voice-status').textContent = muted ? 'Microphone muted' : 'Your turn · take your time'; };
+$('back').onclick = () => { if (!sessionId && !starting) view('home'); };
+$('practice-again').onclick = () => openLesson(selected);
+$('review-home').onclick = () => view('home');
+document.querySelectorAll('[data-help]').forEach(button => button.onclick = () => sendHelp(button.dataset.help));
+$('recovery-open').onclick = () => $('recovery-dialog').showModal();
+$('recovery-close').onclick = () => $('recovery-dialog').close();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (sessionId) endSession('Practice stopped because the app went into the background. Start another session when you’re ready.');
+    else if (starting) { pendingStart?.abort(); cleanup(); }
+  }
+});
+window.addEventListener('pagehide', () => {
+  if (sessionId) navigator.sendBeacon(`/api/sessions/${sessionId}/end`, new Blob([JSON.stringify({ turns })], { type: 'application/json' }));
+  cleanup();
+});
+try {
+  const auth = await api('/api/auth');
+  if (auth.authenticated) { await refresh(); $('app').hidden = false; view('home'); }
+  else $('login').hidden = false;
+} catch (error) { $('login').hidden = false; $('login-error').textContent = 'Could not reach your practice app. Refresh to try again.'; }

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#162b37">
+  <meta name="description" content="A little Spanish. A world of possibility. Personal spoken Spanish practice for travel.">
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/style.css">
+  <title>Spanish for Travel</title>
+</head>
+<body>
+  <div id="notice" class="notice" role="status" hidden></div>
+  <section id="login" class="login-screen" hidden>
+    <div class="login-card">
+      <img src="/icon.svg" width="56" height="56" alt="">
+      <p class="eyebrow">SPANISH FOR TRAVEL</p>
+      <h1>A little Spanish.<br>A world of possibility.</h1>
+      <p class="muted">Your own space to get comfortable speaking.</p>
+      <form id="login-form">
+        <label for="password">Your password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <button class="primary" type="submit">Open my practice</button>
+        <p id="login-error" class="error" role="alert"></p>
+      </form>
+    </div>
+  </section>
+  <div id="app" hidden>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Spanish for Travel home"><img src="/icon.svg" width="36" height="36" alt=""><span>Spanish <i>for Travel</i></span></a>
+      <span class="private-label">YOUR PERSONAL PRACTICE</span>
+      <button id="logout" class="text-button">Sign out</button>
+    </header>
+    <main>
+      <section id="home-view">
+        <div class="intro"><p class="eyebrow">LESS STUDYING. MORE SPEAKING.</p><h1>Feel at home.<br><em>Even a little far away.</em></h1><p>Practice the conversations that make travel easier.<br>Start in English. Find your words in Spanish.</p></div>
+        <section class="next-session" aria-labelledby="next-heading">
+          <div><span class="eyebrow">YOUR NEXT CONVERSATION</span><h2 id="next-heading">At the restaurant</h2><p id="next-description">Order something you love. We’ll take it one exchange at a time.</p><button id="continue" class="primary">Let’s practice</button></div>
+          <div class="table-art" aria-hidden="true"><div class="glass"></div><div class="plate"><span>hola.</span></div><div class="fork"></div></div>
+        </section>
+        <div class="section-heading"><h2>Your travel situations</h2><span id="practice-count" class="muted">A good place to begin</span></div>
+        <div id="scenario-list" class="scenario-list"></div>
+        <button id="recovery-open" class="recovery-card"><span class="recovery-symbol" aria-hidden="true">¿?</span><span><strong>Lost for words? You have options.</strong><span>Practice slowing down, asking again, and getting unstuck.</span></span><span class="small-label">PHRASE KIT</span></button>
+        <section id="recent-section" hidden><div class="section-heading"><h2>Last time you practiced</h2><a href="/api/export" class="text-button">Export progress</a></div><div id="recent-list"></div></section>
+        <p class="footnote">No streaks to keep. Just conversations to feel good about.</p>
+      </section>
+      <section id="lesson-view" hidden>
+        <button id="back" class="text-button back">All situations</button>
+        <p id="lesson-category" class="eyebrow"></p><h1 id="lesson-title"></h1><p id="lesson-goal" class="lesson-goal"></p>
+        <div id="setup" class="setup-card">
+          <h2>Make yourself comfortable.</h2><p>Hear a little English guidance, then practice in Spanish. Ask for help whenever you need it.</p>
+          <fieldset><legend>How would you like to practice?</legend><div class="choices"><label><input type="radio" name="mode" value="learn" checked><span>Learn & practice<small>English guidance, Spanish exchanges</small></span></label><label><input type="radio" name="mode" value="conversation"><span>Try a conversation<small>More Spanish, help when you need it</small></span></label></div></fieldset>
+          <label for="minutes">Time for yourself</label><select id="minutes"><option value="10">About 10 minutes</option><option value="15" selected>About 15 minutes</option><option value="20">About 20 minutes</option></select>
+          <button id="start" class="primary start-button">Start speaking</button>
+          <p id="voice-unavailable" class="error" hidden>Voice setup isn’t finished yet. Your phrase kit is available below.</p>
+          <p class="privacy-note">Your microphone connects to OpenAI for the lesson. The app saves a session review, not raw audio or the full transcript. Keep this screen open while practicing.</p>
+        </div>
+        <div id="live" class="live-card" hidden>
+          <div class="live-top"><span id="voice-status" role="status">Getting ready…</span><span id="timer">00:00</span></div>
+          <div class="voice-orb" id="orb" aria-hidden="true"><div></div><div></div><div></div><div></div><div></div></div>
+          <h2 id="live-heading">Find your words.</h2><p class="muted" id="live-caption">Take your time. This is your space to practice.</p>
+          <audio id="remote-audio" autoplay playsinline controls aria-label="Tutor audio playback"></audio>
+          <div class="voice-actions"><button id="mute" class="secondary" disabled>Mute microphone</button><button id="end" class="primary">End & review</button></div>
+          <p class="help-label">A LITTLE HELP, WHEN YOU NEED IT</p>
+          <div class="help-actions"><button data-help="Please say that more slowly. Help me ask for this in Spanish if needed.">Slow down</button><button data-help="Please repeat your last question without giving me the answer.">Repeat that</button><button data-help="I don’t understand. Explain briefly in English, then retry in Spanish.">Help me understand</button></div>
+          <details><summary>Show conversation text</summary><div id="transcript" class="transcript" aria-live="off"></div></details>
+        </div>
+        <details id="lesson-phrases" class="phrase-panel"><summary>Useful phrases for this situation</summary><p class="muted">Optional reference. You never need to spell these.</p><div id="phrase-list"></div></details>
+      </section>
+      <section id="review-view" hidden><p class="eyebrow">ONE CONVERSATION FURTHER</p><h1>You showed up.<br><em>That’s a good start.</em></h1><div id="review-content" class="review-card"></div><button id="practice-again" class="primary">Practice again</button><button id="review-home" class="secondary">All situations</button></section>
+    </main>
+    <footer>SPANISH FOR TRAVEL <span>Comfort in conversation.</span></footer>
+    <dialog id="recovery-dialog"><div class="dialog-heading"><div><p class="eyebrow">YOUR CONVERSATION SAFETY NET</p><h2>It’s okay to ask.</h2></div><button id="recovery-close" class="secondary">Close</button></div><p>You don’t have to understand everything to keep a conversation going.</p><div id="recovery-list"></div></dialog>
+  </div>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
