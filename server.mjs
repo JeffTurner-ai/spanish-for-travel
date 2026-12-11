@@ -8,7 +8,18 @@ import { scenarios, recovery, lessonInstructions } from './lib/scenarios.mjs';
 import { voiceFailure } from './lib/provider-error.mjs';
 
 const root = fileURLToPath(new URL('./public/', import.meta.url));
-const assets = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/voice-controls.js': ['voice-controls.js', 'text/javascript'], '/style.css': ['style.css', 'text/css'], '/icon.svg': ['icon.svg', 'image/svg+xml'], '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'] };
+const assets = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/voice-controls.js': ['voice-controls.js', 'text/javascript; charset=utf-8'],
+  '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/icon.svg': ['icon.svg', 'image/svg+xml; charset=utf-8'],
+  '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
+  '/apple-touch-icon.png': ['apple-touch-icon.png', 'image/png'],
+  '/icon-192.png': ['icon-192.png', 'image/png'],
+  '/icon-512.png': ['icon-512.png', 'image/png'],
+  '/icon-maskable-512.png': ['icon-maskable-512.png', 'image/png']
+};
 const problem = (status, message) => Object.assign(new Error(message), { status });
 
 export async function createApp(config = {}) {
@@ -64,7 +75,9 @@ export async function createApp(config = {}) {
       if (path === '/healthz' && req.method === 'GET') { store.db.prepare('SELECT 1').get(); return reply(res, 200, { status: 'ok' }); }
       if (req.method === 'GET' && assets[path]) {
         const [file, type] = assets[path];
-        res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8` }); return res.end(await readFile(resolve(root, file)));
+        const content = await readFile(resolve(root, file));
+        res.writeHead(200, { 'Content-Type': type });
+        return res.end(content);
       }
       if (!path.startsWith('/api/')) throw problem(404, 'Page not found.');
       if (req.method !== 'GET' && req.headers.origin !== origin) throw problem(403, 'Please use this app’s own page to make changes.');
