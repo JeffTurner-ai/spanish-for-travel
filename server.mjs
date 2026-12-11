@@ -118,9 +118,10 @@ export async function createApp(config = {}) {
         const row = store.reserve(scenario.id, input.mode, input.minutes, dailyLimit, Date.now(), stage);
         try {
           const progress = store.list().filter(s => s.scenario === scenario.id && s.review && (stage === 'full' || s.stage === stage || s.stage === 'full')).map(s => ({ stage: s.stage, review: s.review }));
+          const instructions = lessonInstructions(scenario, { ...input, stage, partySize, progress });
           const form = new FormData(); form.set('sdp', input.sdp);
-          form.set('session', JSON.stringify({ type: 'realtime', model: env.VOICE_MODEL || 'gpt-realtime-2.1', instructions: lessonInstructions(scenario, { ...input, stage, partySize, progress }),
-            audio: { input: { noise_reduction: { type: 'near_field' }, transcription: { model: 'gpt-4o-mini-transcribe' }, turn_detection: inputMode === 'tap' ? null : { type: 'semantic_vad', eagerness: 'low' } }, output: { voice: 'marin' } } }));
+          form.set('session', JSON.stringify({ type: 'realtime', model: env.VOICE_MODEL || 'gpt-realtime-2.1', instructions,
+            audio: { input: { noise_reduction: { type: 'near_field' }, transcription: { model: 'gpt-4o-mini-transcribe' }, turn_detection: inputMode === 'tap' ? null : { type: 'semantic_vad', eagerness: 'low', create_response: input.mode !== 'learn', interrupt_response: input.mode !== 'learn' } }, output: { voice: 'marin' } } }));
           const result = await fetcher('https://api.openai.com/v1/realtime/calls', { method: 'POST', headers: providerHeaders(), body: form, signal: AbortSignal.timeout(35_000) });
           if (!result.ok) {
             const failure = await voiceFailure(result);
@@ -134,7 +135,7 @@ export async function createApp(config = {}) {
           store.activate(row.id, callId); schedule(store.get(row.id));
           if (res.destroyed) { await hangup(store.get(row.id)); return; }
           res.once('close', () => { if (!res.writableFinished) hangup(store.get(row.id)).catch(() => {}); });
-          return reply(res, 201, { id: row.id, sdp, expires: row.expires });
+          return reply(res, 201, { id: row.id, sdp, expires: row.expires, ...(input.mode === 'learn' ? { instructions } : {}) });
         } catch (error) { store.fail(row.id); throw error; }
       }
       const end = path.match(/^\/api\/sessions\/([a-f0-9-]+)\/end$/);

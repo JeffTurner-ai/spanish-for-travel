@@ -7,7 +7,7 @@ A mobile-first, private Spanish speaking practice app. Brief English explanation
 - Full restaurant visit, catching up with developer colleagues in Argentina, hotel and directions scenarios using a shared lesson format.
 - Restaurant stages cover arrival, seating, waiter greetings/drinks, menu explanations, food ordering, more bread/water, the bill, payment and goodbye. Choose the full visit or one stage and a table for one to six people. A fictional practice menu supports asking what a dish is or what it contains.
 - Catch-up stages cover greetings, family, work, your own news, and weekend plans/goodbye, with gradual exposure to familiar Argentine expressions. Colleague and project details are fictional.
-- Live speech-to-speech practice, with learn/practice and conversation modes.
+- Live speech-to-speech practice, with learn/practice and conversation modes. Learn explains new language in English and teaches complete positive and negative replies separately, waiting for a spoken attempt between exercises.
 - Hands-free or tap-to-speak controls for noisy places, plus input noise filtering.
 - Requests for slower speech, repetition and English clarification.
 - Optional phrase references and conversation text.
@@ -49,6 +49,8 @@ Automatic deployments wait for GitHub checks when the repository is connected th
 The initial adapter uses OpenAI Realtime's documented WebRTC call interface. `VOICE_MODEL` defaults to `gpt-realtime-2.1`; `REVIEW_MODEL` defaults to `gpt-4.1-mini`. Model access and live behavior must be verified with the actual API project. The long-lived key stays on the server. Browser audio travels through WebRTC to OpenAI.
 
 The general OpenAI voice guide also recommends GPT-Live for new applications. This initial Realtime implementation uses its documented session configuration, transcript events and server hangup controls. It is an implementation choice for the first release, not a claim that the two APIs have interchangeable events or identical behavior to ChatGPT Voice.
+
+Learn mode disables automatic voice responses. Its opening advances on a nonempty learner transcription, with separate teaching and recall turns for contrasting replies; help repeats the current exercise. The hands-free microphone is muted during tutor playback. A recorded attempt does not prove correctness or mastery. Spoken model compliance and phone audio require live acceptance testing.
 
 An AI review is an estimate based on the transcript, not pronunciation grading or proof of mastery. Repeated or assisted answers must not be presented as independent recall. If review generation fails, a factual session record is saved without invented skill judgments.
 

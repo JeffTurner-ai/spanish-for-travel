@@ -1,9 +1,15 @@
-import { createTapControls } from './voice-controls.js';
+import { createTapControls, createLearningTurns, selectOpeningPair } from './voice-controls.js';
 const $ = id => document.getElementById(id);
 let data, selected, pc, channel, microphone, sessionId, startedAt, tick, stopTimer, wakeLock, pendingStart;
 let turns = [], transcriptItems = new Map(), muted = false, stopping = false, starting = false;
 let noticeTimer;
 let tapControls, inputMode = 'handsfree', responseInProgress = false, audioPlaying = false;
+let learningTurns;
+
+function updateMicrophone() {
+  const enabled = tapControls ? tapControls.listening : !muted && (!learningTurns || learningTurns.awaiting);
+  microphone?.getAudioTracks().forEach(track => track.enabled = enabled);
+}
 
 function sendEvent(event) {
   if (channel?.readyState !== 'open') return;
@@ -117,26 +123,36 @@ function sendHelp(message) {
   interruptTutor();
   channel.send(JSON.stringify({ type: 'conversation.item.create', item: { type: 'message', role: 'user', content: [{ type: 'input_text', text: message }] } }));
   turns.push({ role: 'user', text: `[Help button used: ${message}]` });
-  sendEvent({ type: 'response.create' });
+  if (learningTurns) { learningTurns.help(message); updateMicrophone(); }
+  else sendEvent({ type: 'response.create' });
 }
 function onEvent(event) {
   let e; try { e = JSON.parse(event.data); } catch { return; }
   if (e.type === 'session.created') {
     $('voice-status').textContent = 'Connected · your tutor is here'; $('mute').disabled = false; $('orb').classList.add('active');
-    sendEvent({ type: 'response.create' });
+    if (learningTurns) learningTurns.begin();
+    else sendEvent({ type: 'response.create' });
   }
   if (e.type === 'input_audio_buffer.speech_started' && inputMode === 'handsfree') $('voice-status').textContent = 'Listening to you…';
-  if (e.type === 'response.created') { responseInProgress = true; $('voice-status').textContent = readyStatus(); }
+  if (e.type === 'response.created') { responseInProgress = true; learningTurns?.responseStarted(); updateMicrophone(); $('voice-status').textContent = readyStatus(); }
   if (e.type === 'response.done') { responseInProgress = false; $('voice-status').textContent = readyStatus(); }
-  if (e.type === 'output_audio_buffer.started') { audioPlaying = true; $('voice-status').textContent = readyStatus(); }
-  if (['output_audio_buffer.stopped', 'output_audio_buffer.cleared'].includes(e.type)) { audioPlaying = false; $('voice-status').textContent = readyStatus(); }
-  if (e.type === 'conversation.item.input_audio_transcription.completed') updateTranscript(e.item_id, 'user', e.transcript || '');
+  if (e.type === 'output_audio_buffer.started') { audioPlaying = true; updateMicrophone(); $('voice-status').textContent = readyStatus(); }
+  if (['output_audio_buffer.stopped', 'output_audio_buffer.cleared'].includes(e.type)) {
+    audioPlaying = false;
+    if (learningTurns) { if (!tapControls?.listening) sendEvent({ type: 'input_audio_buffer.clear' }); learningTurns.playbackFinished(); updateMicrophone(); }
+    $('voice-status').textContent = readyStatus();
+  }
+  if (e.type === 'conversation.item.input_audio_transcription.completed') {
+    updateTranscript(e.item_id, 'user', e.transcript || '');
+    learningTurns?.learnerSpoke(e.transcript || '', e.item_id); updateMicrophone();
+  }
   if (e.type === 'response.output_audio_transcript.delta') updateTranscript(e.item_id, 'assistant', e.delta || '', true);
   if (e.type === 'response.output_audio_transcript.done') updateTranscript(e.item_id, 'assistant', e.transcript || '');
   if (e.type === 'error' && e.error?.code !== 'response_cancel_not_active') notice('The voice service reported a problem. If the conversation has stopped, end this session and try again.');
 }
 function cleanup() {
   clearInterval(tick); clearTimeout(stopTimer); tick = stopTimer = null;
+  learningTurns?.close(); learningTurns = null;
   tapControls?.close(); tapControls = null; responseInProgress = audioPlaying = false;
   if (channel) { channel.onclose = null; channel.close(); channel = null; }
   if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; }
@@ -151,17 +167,21 @@ async function start() {
   $('end').disabled = false; $('voice-status').textContent = 'Connecting your microphone…'; $('timer').textContent = '00:00';
   $('transcript').replaceChildren(); turns = []; transcriptItems = new Map(); muted = false; $('mute').textContent = 'Mute microphone';
   inputMode = $('input-mode').value;
+  const practiceMode = document.querySelector('input[name=mode]:checked').value;
+  const selectedScenario = data.scenarios.find(s => s.id === selected);
+  if (practiceMode === 'learn') learningTurns = createLearningTurns({ pair: selectOpeningPair(selectedScenario, selectedScenario.stages ? $('lesson-stage').value : 'general', Number($('party-size').value)), send: sendEvent });
   const manual = inputMode === 'tap';
   $('live').classList.toggle('tap-mode', manual);
   $('mute').classList.toggle('primary', manual); $('mute').classList.toggle('secondary', !manual);
   $('end').classList.toggle('primary', !manual); $('end').classList.toggle('secondary', manual);
   $('mute').textContent = manual ? 'Tap to speak' : 'Mute microphone';
   $('mute').setAttribute('aria-pressed', 'false');
-  $('live-caption').textContent = manual ? 'Tap once to speak. Tap again when you’re finished. You control each turn.' : 'Take your time. This is your space to practice.';
+  $('live-caption').textContent = manual ? 'Tap once to speak. Tap again when you’re finished. You control each turn.' : learningTurns ? 'English explanation, Spanish example, then your turn. Take the time you need.' : 'Take your time. This is your space to practice.';
   pendingStart = new AbortController();
   try {
     if (!navigator.mediaDevices?.getUserMedia || !window.RTCPeerConnection) throw new Error('Voice needs a supported browser over a secure connection. Try current Safari or Chrome.');
     microphone = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    updateMicrophone();
     if (pendingStart.signal.aborted) { cleanup(); return; }
     pc = new RTCPeerConnection();
     pc.ontrack = e => { $('remote-audio').srcObject = e.streams[0] || new MediaStream([e.track]); $('remote-audio').play().catch(() => notice('Tap play on the audio control to hear your tutor.')); };
@@ -171,6 +191,7 @@ async function start() {
       send: sendEvent,
       setMicrophone: enabled => microphone?.getAudioTracks().forEach(track => track.enabled = enabled),
       interrupt: interruptTutor,
+      respond: () => { if (!learningTurns) sendEvent({ type: 'response.create' }); },
       changed: (listening, message) => {
         $('mute').textContent = listening ? 'Finished speaking' : 'Tap to speak';
         $('mute').setAttribute('aria-pressed', String(listening));
@@ -188,6 +209,7 @@ async function start() {
     const scenario = data.scenarios.find(s => s.id === selected);
     const connection = await post('/api/voice/start', { scenario: selected, stage: scenario.stages ? $('lesson-stage').value : 'general', partySize: Number($('party-size').value), mode: document.querySelector('input[name=mode]:checked').value, minutes: Number($('minutes').value), inputMode, sdp: pc.localDescription.sdp }, { signal: pendingStart.signal });
     sessionId = connection.id;
+    learningTurns?.setInstructions(connection.instructions);
     await pc.setRemoteDescription({ type: 'answer', sdp: connection.sdp });
     startedAt = Date.now();
     tick = setInterval(() => { const seconds = Math.floor((Date.now() - startedAt) / 1000); $('timer').textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`; }, 1000);
@@ -240,6 +262,7 @@ $('end').onclick = () => endSession();
 $('mute').onclick = () => {
   if (tapControls) { tapControls.toggle(); return; }
   muted = !muted; microphone?.getAudioTracks().forEach(t => t.enabled = !muted);
+  updateMicrophone();
   $('mute').textContent = muted ? 'Unmute microphone' : 'Mute microphone'; $('mute').setAttribute('aria-pressed', String(muted)); $('voice-status').textContent = readyStatus();
 };
 try { $('input-mode').value = localStorage.getItem('speaking-controls') === 'tap' ? 'tap' : 'handsfree'; } catch { /* Private browsing can restrict local storage. */ }

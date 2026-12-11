@@ -1,5 +1,5 @@
 // Explicit turns keep room noise out of the conversation between answers.
-export function createTapControls({ send, setMicrophone, interrupt, changed, now = Date.now }) {
+export function createTapControls({ send, setMicrophone, interrupt, changed, now = Date.now, respond = () => send({ type: 'response.create' }) }) {
   let listening = false, began = 0, closed = false;
   setMicrophone(false);
   function discard() {
@@ -29,10 +29,68 @@ export function createTapControls({ send, setMicrophone, interrupt, changed, now
         return;
       }
       send({ type: 'input_audio_buffer.commit' });
-      send({ type: 'response.create' });
+      respond();
       changed(false);
     },
     discard,
     close() { discard(); closed = true; },
+  };
+}
+
+export function selectOpeningPair(scenario, stage, partySize = 2) {
+  const key = stage === 'full' ? scenario.stages?.[0]?.id : stage;
+  const original = scenario.responsePairs?.[key || 'general'];
+  if (!original) return null;
+  return scenario.id === 'restaurant' && partySize === 1 && original.solo ? { ...original, ...original.solo } : original;
+}
+
+const helpRequest = /\b(repeat|again|slower|slow down|help|wait|hold on|not ready|don.t understand|do not understand|didn.t understand|what does|what is|what do you mean|explain)\b|no entiendo|no entendí|más despacio|puede repetir|qué significa/i;
+const emptyAudio = /^(?:[\s\p{P}]*|\[[^\]]*\]|\([^)]*\)|um+|uh+|hmm+|blank_audio|inaudible)$/iu;
+const oneTurn = `This is Learn mode. Explain any NEW Spanish in English. Teach both positive and negative replies to yes/no questions ONE AT A TIME. Do not assume the learner knows either reply. Make exactly ONE request for learner speech, then END the response immediately and wait. Never answer that request yourself, invent a learner attempt, praise a silent learner, or continue to the next exercise in the same response. Silence is thinking time. Do not assess spelling or infer pronunciation quality from a transcript.`;
+
+// A response can start only on connection, an actual learner utterance or explicit help.
+// Finishing tutor playback and waiting through silence never advance this sequence.
+export function createLearningTurns({ pair, send }) {
+  let phase = pair ? 0 : 4, awaiting = false, closed = false;
+  let lessonContext = '';
+  const heardItems = new Set();
+  function exercise() {
+    if (!pair) return 'Introduce the situation in English and teach ONE useful expression, giving its English meaning, then ask for repetition and stop.';
+    const [question, meaning] = pair.question;
+    if (phase === 0) return `Begin with a short English orientation: we will learn what the question means and practice BOTH possible replies, one at a time, before role-play. Explain that "${question}" means "${meaning}". Explain that one possible reply means "${pair.positive[1]}". Demonstrate ONLY "${pair.positive[0]}" slowly, then ask the learner to repeat that expression and STOP. Do not teach the other reply yet. Do not start the role-play yet.`;
+    if (phase === 1) return `Now teach the other possible response to "${question}" ("${meaning}"). Explain in English that it means "${pair.negative[1]}". Demonstrate ONLY "${pair.negative[0]}" slowly, ask for repetition, and STOP. Do not claim the preceding attempt was correct just because it was transcribed. Do not begin another question yet.`;
+    if (phase === 2) return `Practice recalling the first reply. In English ask the learner to imagine this meaning: "${pair.positive[1]}". Ask "${question}" in Spanish, and ask them to give that reply in Spanish. STOP and wait. Do not give the Spanish answer in this turn.`;
+    if (phase === 3) return `Practice recalling the other reply. In English ask the learner to imagine this meaning: "${pair.negative[1]}". Ask "${question}" in Spanish, and ask them to give that reply in Spanish. STOP and wait. Do not give the Spanish answer in this turn.`;
+    return 'Continue the selected scenario as guided practice. If this is the first role-play after the opening practice, give a brief English setup and begin at the selected focus (at the restaurant entrance for a full visit). Do not assume either reply was mastered. Explain each new question and its meaning in English before testing it; teach its positive and negative responses on separate turns with an actual learner attempt between them. If the previous attempt was unclear, explain and retry that SAME expression instead of rushing ahead. Ask only one question or repetition request and stop.';
+  }
+  function request(instructions) {
+    if (closed) return;
+    awaiting = false;
+    send({ type: 'response.create', response: { instructions: `${lessonContext}\nCURRENT TURN (follow this rather than restarting the lesson):\n${oneTurn}\n${instructions}` } });
+  }
+  return {
+    get phase() { return phase; },
+    get awaiting() { return awaiting; },
+    setInstructions(instructions) { lessonContext = typeof instructions === 'string' ? instructions : ''; },
+    begin() { request(exercise()); },
+    responseStarted() { awaiting = false; },
+    playbackFinished() { if (!closed) awaiting = true; },
+    learnerSpoke(transcript, itemId) {
+      if (typeof itemId === 'string') {
+        if (heardItems.has(itemId)) return false;
+        heardItems.add(itemId);
+      }
+      if (closed || !awaiting || typeof transcript !== 'string' || emptyAudio.test(transcript.trim())) return false;
+      if (helpRequest.test(transcript)) {
+        request(`The learner requested help. Stay on the SAME exercise; do not advance or assume a successful attempt. Explain the meaning again in English, demonstrate the current target if appropriate, ask for ONE attempt, and STOP. Current exercise: ${exercise()}`);
+      } else {
+        // This records a practice opportunity, not correctness or mastery.
+        phase = Math.min(4, phase + 1);
+        request(exercise());
+      }
+      return true;
+    },
+    help(message) { request(`Explicit learner help request: ${message}. Do not advance. Explain in English, repeat the current expression or question, make ONE request and stop. Current exercise: ${exercise()}`); },
+    close() { awaiting = false; closed = true; },
   };
 }
