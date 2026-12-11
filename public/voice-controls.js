@@ -50,10 +50,13 @@ const oneTurn = `This is Learn mode. Explain any NEW Spanish in English. Teach b
 
 // A response can start only on connection, an actual learner utterance or explicit help.
 // Finishing tutor playback and waiting through silence never advance this sequence.
-export function createLearningTurns({ pair, send }) {
+export function createLearningTurns({ pair, send, defer = setTimeout, cancel = clearTimeout }) {
   let phase = pair ? 0 : 4, awaiting = false, closed = false;
   let lessonContext = '';
   const heardItems = new Set();
+  const spokenItems = new Set();
+  let pendingAudio;
+  function clearPending() { if (pendingAudio !== undefined) cancel(pendingAudio); pendingAudio = undefined; }
   function exercise() {
     if (!pair) return 'Introduce the situation in English and teach ONE useful expression, giving its English meaning, then ask for repetition and stop.';
     const [question, meaning] = pair.question;
@@ -65,6 +68,7 @@ export function createLearningTurns({ pair, send }) {
   }
   function request(instructions) {
     if (closed) return;
+    clearPending();
     awaiting = false;
     send({ type: 'response.create', response: { instructions: `${lessonContext}\nCURRENT TURN (follow this rather than restarting the lesson):\n${oneTurn}\n${instructions}` } });
   }
@@ -75,12 +79,32 @@ export function createLearningTurns({ pair, send }) {
     begin() { request(exercise()); },
     responseStarted() { awaiting = false; },
     playbackFinished() { if (!closed) awaiting = true; },
+    speechStarted(itemId) {
+      if (!closed && awaiting && typeof itemId === 'string') spokenItems.add(itemId);
+    },
+    audioCommitted(itemId, explicit = false) {
+      if (closed || !awaiting || typeof itemId !== 'string' || heardItems.has(itemId) || (!explicit && !spokenItems.has(itemId))) return false;
+      clearPending();
+      // Transcription is optional metadata. The Realtime model already has the audio.
+      // Give text a brief chance to identify help; a delayed/failed transcript must not stall a real reply.
+      pendingAudio = defer(() => {
+        pendingAudio = undefined;
+        if (closed || !awaiting || heardItems.has(itemId)) return;
+        heardItems.add(itemId);
+        const current = exercise();
+        phase = Math.min(4, phase + 1);
+        request(`The learner submitted an actual audio reply. Listen to that audio directly; its separate text transcription is unavailable. If they asked for help, repetition, or clarification, repeat the SAME exercise instead of moving on. Do not invent a transcript, praise, or a successful attempt. Previous exercise: ${current}\nIf their audio was a practice attempt, the next exercise is: ${exercise()}`);
+      }, 1500);
+      return true;
+    },
     learnerSpoke(transcript, itemId) {
       if (typeof itemId === 'string') {
         if (heardItems.has(itemId)) return false;
         heardItems.add(itemId);
       }
-      if (closed || !awaiting || typeof transcript !== 'string' || emptyAudio.test(transcript.trim())) return false;
+      if (closed || !awaiting || typeof transcript !== 'string') return false;
+      clearPending();
+      if (emptyAudio.test(transcript.trim())) return false;
       if (helpRequest.test(transcript)) {
         request(`The learner requested help. Stay on the SAME exercise; do not advance or assume a successful attempt. Explain the meaning again in English, demonstrate the current target if appropriate, ask for ONE attempt, and STOP. Current exercise: ${exercise()}`);
       } else {
@@ -91,6 +115,6 @@ export function createLearningTurns({ pair, send }) {
       return true;
     },
     help(message) { request(`Explicit learner help request: ${message}. Do not advance. Explain in English, repeat the current expression or question, make ONE request and stop. Current exercise: ${exercise()}`); },
-    close() { awaiting = false; closed = true; },
+    close() { clearPending(); awaiting = false; closed = true; },
   };
 }

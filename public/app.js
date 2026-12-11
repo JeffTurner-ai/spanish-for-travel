@@ -7,7 +7,9 @@ let tapControls, inputMode = 'handsfree', responseInProgress = false, audioPlayi
 let learningTurns;
 
 function updateMicrophone() {
-  const enabled = tapControls ? tapControls.listening : !muted && (!learningTurns || learningTurns.awaiting);
+  // Keep hands-free capture live. Automatic tutor replies/interruptions remain disabled in Learn.
+  // Tying track.enabled to a playback event can strand the microphone closed.
+  const enabled = tapControls ? tapControls.listening : !muted;
   microphone?.getAudioTracks().forEach(track => track.enabled = enabled);
 }
 
@@ -136,19 +138,24 @@ function onEvent(event) {
     if (learningTurns) learningTurns.begin();
     else sendEvent({ type: 'response.create' });
   }
-  if (e.type === 'input_audio_buffer.speech_started' && inputMode === 'handsfree') $('voice-status').textContent = 'Listening to you…';
+  if (e.type === 'input_audio_buffer.speech_started') {
+    if (!audioPlaying && !responseInProgress) learningTurns?.speechStarted(e.item_id);
+    if (inputMode === 'handsfree' && !audioPlaying) $('voice-status').textContent = 'Listening to you…';
+  }
+  if (e.type === 'input_audio_buffer.committed' && learningTurns?.audioCommitted(e.item_id, inputMode === 'tap')) $('voice-status').textContent = 'Heard you · preparing your tutor’s reply…';
   if (e.type === 'response.created') { responseInProgress = true; learningTurns?.responseStarted(); updateMicrophone(); $('voice-status').textContent = readyStatus(); }
-  if (e.type === 'response.done') { responseInProgress = false; $('voice-status').textContent = readyStatus(); }
+  if (e.type === 'response.done') { responseInProgress = false; if (!audioPlaying) learningTurns?.playbackFinished(); $('voice-status').textContent = readyStatus(); }
   if (e.type === 'output_audio_buffer.started') { audioPlaying = true; updateMicrophone(); $('voice-status').textContent = readyStatus(); }
   if (['output_audio_buffer.stopped', 'output_audio_buffer.cleared'].includes(e.type)) {
     audioPlaying = false;
-    if (learningTurns) { if (!tapControls?.listening) sendEvent({ type: 'input_audio_buffer.clear' }); learningTurns.playbackFinished(); updateMicrophone(); }
+    if (learningTurns) { learningTurns.playbackFinished(); updateMicrophone(); }
     $('voice-status').textContent = readyStatus();
   }
   if (e.type === 'conversation.item.input_audio_transcription.completed') {
     updateTranscript(e.item_id, 'user', e.transcript || '');
     learningTurns?.learnerSpoke(e.transcript || '', e.item_id); updateMicrophone();
   }
+  if (e.type === 'conversation.item.input_audio_transcription.failed') notice('The text transcript is unavailable. Your tutor can still hear your submitted audio.');
   if (e.type === 'response.output_audio_transcript.delta') updateTranscript(e.item_id, 'assistant', e.delta || '', true);
   if (e.type === 'response.output_audio_transcript.done') updateTranscript(e.item_id, 'assistant', e.transcript || '');
   if (e.type === 'error' && e.error?.code !== 'response_cancel_not_active') notice('The voice service reported a problem. If the conversation has stopped, end this session and try again.');

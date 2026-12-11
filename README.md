@@ -50,7 +50,7 @@ The initial adapter uses OpenAI Realtime's documented WebRTC call interface. `VO
 
 The general OpenAI voice guide also recommends GPT-Live for new applications. This initial Realtime implementation uses its documented session configuration, transcript events and server hangup controls. It is an implementation choice for the first release, not a claim that the two APIs have interchangeable events or identical behavior to ChatGPT Voice.
 
-Learn mode disables automatic voice responses. Its opening advances on a nonempty learner transcription, with separate teaching and recall turns for contrasting replies; help repeats the current exercise. The hands-free microphone is muted during tutor playback. A recorded attempt does not prove correctness or mastery. Spoken model compliance and phone audio require live acceptance testing.
+Learn mode disables automatic voice responses. Its opening uses separate teaching and recall turns for contrasting replies; help repeats the current exercise. Hands-free capture stays available and detects completed speech after 1.2 seconds of quiet. A submitted speech turn can continue using its audio if the separate transcript has not arrived after 1.5 seconds. Silence without speech never advances the lesson. Tap-to-speak still mutes capture between explicit answers. A recorded attempt does not prove correctness or mastery. Spoken model compliance and phone audio require live acceptance testing.
 
 An AI review is an estimate based on the transcript, not pronunciation grading or proof of mastery. Repeated or assisted answers must not be presented as independent recall. If review generation fails, a factual session record is saved without invented skill judgments.
 

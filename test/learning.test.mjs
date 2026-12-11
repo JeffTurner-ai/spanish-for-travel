@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
+import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import { createLearningTurns, createTapControls, selectOpeningPair } from '../public/voice-controls.js';
 import { scenarios, lessonInstructions } from '../lib/scenarios.mjs';
@@ -104,9 +106,89 @@ test('Learn mode disables automatic responses; conversation mode keeps natural t
     const response = await post('/api/voice/start', { scenario: 'restaurant', mode, minutes: 15, sdp: 'v=0\r\nmock-offer' });
     assert.equal(response.status, 201);
     const connection = await response.json();
-    assert.equal(configs.at(-1).audio.input.turn_detection.create_response, mode !== 'learn');
-    assert.equal(configs.at(-1).audio.input.turn_detection.interrupt_response, mode !== 'learn');
+    assert.equal(configs.at(-1).audio.input.turn_detection.create_response ?? true, mode !== 'learn');
+    assert.equal(configs.at(-1).audio.input.turn_detection.type, mode === 'learn' ? 'server_vad' : 'semantic_vad');
+    assert.equal(configs.at(-1).audio.input.turn_detection.interrupt_response ?? true, mode !== 'learn');
     assert.equal(typeof connection.instructions === 'string', mode === 'learn');
     app.store.finish(connection.id);
   }
+});
+
+function audioFixture() {
+  const sent = [], pending = new Map(); let nextId = 0;
+  const turns = createLearningTurns({ pair: selectOpeningPair(restaurant, 'arrival'), send: e => sent.push(e),
+    defer: fn => { pending.set(++nextId, fn); return nextId; }, cancel: id => pending.delete(id) });
+  const flush = () => { const jobs = [...pending.values()]; pending.clear(); for (const fn of jobs) fn(); };
+  turns.begin(); turns.playbackFinished();
+  return { turns, sent, flush };
+}
+test('a real committed speech turn continues even if transcription never arrives', () => {
+  const { turns, sent, flush } = audioFixture();
+  turns.speechStarted('spoken');
+  assert.equal(turns.audioCommitted('spoken'), true);
+  assert.equal(sent.length, 1);
+  flush();
+  assert.equal(sent.length, 2);
+  assert.equal(turns.phase, 1);
+  assert.match(sent.at(-1).response.instructions, /Listen to that audio directly/);
+  turns.playbackFinished();
+  assert.equal(turns.learnerSpoke('late transcript', 'spoken'), false);
+  assert.equal(sent.length, 2);
+});
+test('silence and commits without a learner speech start cannot trigger automatic progress', () => {
+  const { turns, sent, flush } = audioFixture();
+  assert.equal(turns.audioCommitted('unobserved'), false);
+  flush(); assert.equal(sent.length, 1);
+  turns.responseStarted(); turns.speechStarted('during-tutor');
+  assert.equal(turns.audioCommitted('during-tutor'), false);
+  flush(); assert.equal(sent.length, 1);
+});
+test('an available help or empty transcript cancels audio fallback without advancing', () => {
+  for (const transcript of ['Please repeat', '[inaudible]']) {
+    const { turns, sent, flush } = audioFixture();
+    turns.speechStarted('answer'); turns.audioCommitted('answer');
+    turns.learnerSpoke(transcript, 'answer'); flush();
+    assert.equal(turns.phase, 0);
+    assert.equal(sent.length, transcript === '[inaudible]' ? 1 : 2);
+  }
+});
+test('explicit tap audio also survives missing transcription and cleanup cancels pending work', () => {
+  const { turns, sent, flush } = audioFixture();
+  turns.audioCommitted('manual', true); flush();
+  assert.equal(sent.length, 2);
+  turns.playbackFinished(); turns.audioCommitted('next', true); turns.close(); flush();
+  assert.equal(sent.length, 2);
+});
+
+test('browser event flow keeps hands-free mic available and responds to committed speech without text', async () => {
+  const nodes = new Map(), sent = [], pending = [];
+  const track = { enabled: false };
+  const document = { getElementById(id) {
+    if (!nodes.has(id)) nodes.set(id, { classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {} });
+    return nodes.get(id);
+  }, querySelectorAll: () => [], addEventListener() {} };
+  const context = vm.createContext({ document, window: { addEventListener() {} }, localStorage: { getItem() {} },
+    createLearningTurns, selectOpeningPair, createTapControls, track, sent, restaurant,
+    defer: fn => { pending.push(fn); return pending.length; }, cancel() {} });
+  const source = (await readFile(new URL('../public/app.js', import.meta.url), 'utf8')).replace(/^import .*;\n/, '').split("try {\n  const auth =")[0];
+  vm.runInContext(source + `
+    channel = { readyState: 'open', send: value => sent.push(JSON.parse(value)) };
+    microphone = { getAudioTracks: () => [track] };
+    learningTurns = createLearningTurns({ pair: selectOpeningPair(restaurant, 'arrival'), send: sendEvent, defer, cancel });
+    globalThis.event = value => onEvent({ data: JSON.stringify(value) });
+    globalThis.microphoneState = () => { updateMicrophone(); return track.enabled; };
+  `, context);
+  context.event({ type: 'session.created' });
+  context.event({ type: 'response.created' });
+  context.event({ type: 'output_audio_buffer.started' });
+  assert.equal(context.microphoneState(), true, 'capture is not stranded behind a playback gate');
+  context.event({ type: 'response.done' });
+  assert.equal(sent.length, 1, 'finishing generation never requests another exercise');
+  context.event({ type: 'output_audio_buffer.stopped' });
+  assert.equal(sent.some(e => e.type === 'input_audio_buffer.clear'), false, 'do not erase a learner starting near the playback boundary');
+  context.event({ type: 'input_audio_buffer.speech_started', item_id: 'reply' });
+  context.event({ type: 'input_audio_buffer.committed', item_id: 'reply' });
+  assert.match(nodes.get('voice-status').textContent, /Heard you/);
+  for (const fn of pending.splice(0)) fn();
+  assert.equal(sent.filter(e => e.type === 'response.create').length, 2);
 });

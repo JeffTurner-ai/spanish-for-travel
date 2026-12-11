@@ -121,7 +121,7 @@ export async function createApp(config = {}) {
           const instructions = lessonInstructions(scenario, { ...input, stage, partySize, progress });
           const form = new FormData(); form.set('sdp', input.sdp);
           form.set('session', JSON.stringify({ type: 'realtime', model: env.VOICE_MODEL || 'gpt-realtime-2.1', instructions,
-            audio: { input: { noise_reduction: { type: 'near_field' }, transcription: { model: 'gpt-4o-mini-transcribe' }, turn_detection: inputMode === 'tap' ? null : { type: 'semantic_vad', eagerness: 'low', create_response: input.mode !== 'learn', interrupt_response: input.mode !== 'learn' } }, output: { voice: 'marin' } } }));
+            audio: { input: { noise_reduction: { type: 'near_field' }, transcription: { model: 'gpt-4o-mini-transcribe' }, turn_detection: inputMode === 'tap' ? null : input.mode === 'learn' ? { type: 'server_vad', threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 1200, create_response: false, interrupt_response: false } : { type: 'semantic_vad', eagerness: 'low' } }, output: { voice: 'marin' } } }));
           const result = await fetcher('https://api.openai.com/v1/realtime/calls', { method: 'POST', headers: providerHeaders(), body: form, signal: AbortSignal.timeout(35_000) });
           if (!result.ok) {
             const failure = await voiceFailure(result);

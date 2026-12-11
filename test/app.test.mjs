@@ -78,7 +78,7 @@ test('voice setup stays server-controlled; review is saved once and reloaded', a
   const config = JSON.parse(calls[0].init.body.get('session'));
   assert.match(config.instructions, /patient waiter/);
   assert.equal(config.audio.input.noise_reduction.type, 'near_field');
-  assert.equal(config.audio.input.turn_detection.type, 'semantic_vad');
+  assert.equal(config.audio.input.turn_detection.type, 'server_vad');
   assert.equal((await request('/api/voice/start', offer, cookie)).status, 409);
   const ended = await request(`/api/sessions/${connection.id}/end`, { turns: [{ role: 'user', text: 'Agua con gas, por favor.' }] }, cookie);
   assert.equal(ended.status, 200);
