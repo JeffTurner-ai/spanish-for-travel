@@ -56,7 +56,10 @@ function renderHome() {
   $('continue').onclick = () => openLesson(next.id);
   $('scenario-list').replaceChildren(...data.scenarios.map(s => {
     const button = text('button', '', 'scenario-card');
-    button.append(text('span', s.symbol, `scenario-symbol ${s.color}`), text('span', s.category, 'eyebrow'), text('h3', s.title), text('p', s.description));
+    const symbol = text('span', '', `scenario-symbol ${s.color}`);
+    symbol.dataset.scenario = s.id;
+    symbol.setAttribute('aria-hidden', 'true');
+    button.append(symbol, text('span', s.category, 'eyebrow'), text('h3', s.title), text('p', s.description));
     const count = reviewed.filter(r => r.scenario === s.id).length;
     button.append(text('span', count ? `${count} session${count === 1 ? '' : 's'} · Keep practicing` : 'Beginner friendly · English support', 'small-label'));
     button.onclick = () => openLesson(s.id); return button;
