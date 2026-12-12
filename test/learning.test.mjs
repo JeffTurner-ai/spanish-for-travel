@@ -170,7 +170,7 @@ test('browser event flow keeps hands-free mic available and responds to committe
   const context = vm.createContext({ document, window: { addEventListener() {} }, localStorage: { getItem() {} },
     createLearningTurns, selectOpeningPair, createTapControls, track, sent, restaurant,
     defer: fn => { pending.push(fn); return pending.length; }, cancel() {} });
-  const source = (await readFile(new URL('../public/app.js', import.meta.url), 'utf8')).replace(/^import .*;\n/, '').split("try {\n  const auth =")[0];
+  const source = (await readFile(new URL('../public/app.js', import.meta.url), 'utf8')).replace(/^import .*;\n/, '').split('async function initialize()')[0];
   vm.runInContext(source + `
     channel = { readyState: 'open', send: value => sent.push(JSON.parse(value)) };
     microphone = { getAudioTracks: () => [track] };

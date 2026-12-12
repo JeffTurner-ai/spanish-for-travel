@@ -13,14 +13,34 @@
 </head>
 <body>
   <div id="notice" class="notice" role="status" hidden></div>
+  <section id="join" class="login-screen" hidden>
+    <div class="login-card">
+      <p class="eyebrow">SPANISH FOR TRAVEL</p>
+      <h1>You’re invited.</h1>
+      <p id="join-note">Start your own practice or return to your saved lessons. This private link works once. Open it in the browser you’ll use for practice.</p>
+      <p class="muted">This browser stays signed in until you sign out or go 90 days without using the app. For another device, ask your host for a fresh link. Voice practice uses OpenAI.</p>
+      <button id="accept" class="primary">Open my practice</button>
+      <p id="join-error" class="error" role="alert"></p>
+      <a class="text-button" href="/">Back to sign in</a>
+    </div>
+  </section>
   <section id="login" class="login-screen" hidden>
     <div class="login-card">
       <img src="/icon.svg" width="56" height="56" alt="">
       <p class="eyebrow">SPANISH FOR TRAVEL</p>
       <h1>A little Spanish.<br>A world of possibility.</h1>
       <p class="muted">Your own space to get comfortable speaking.</p>
+      <p class="muted">Invited? Open your personal link. If you’ve signed out, ask your host for a new link.</p>
+      <details><summary>Use an invitation on this device</summary>
+        <form id="paste-link">
+          <label for="personal-link">Paste your unused invitation link</label>
+          <input type="url" required id="personal-link" autocomplete="off" placeholder="https://…">
+          <button class="primary">Open my practice</button>
+          <p class="error" id="paste-error" role="alert"></p>
+        </form>
+      </details>
       <form id="login-form">
-        <label for="password">Your password</label>
+        <label for="password">Owner password</label>
         <input id="password" name="password" type="password" autocomplete="current-password" required>
         <button class="primary" type="submit">Open my practice</button>
         <p id="login-error" class="error" role="alert"></p>
@@ -31,7 +51,7 @@
     <header class="topbar">
       <a class="brand" href="/" aria-label="Spanish for Travel home"><img src="/icon.svg" width="36" height="36" alt=""><span>Spanish <i>for Travel</i></span></a>
       <span class="private-label">YOUR PERSONAL PRACTICE</span>
-      <button id="logout" class="text-button">Sign out</button>
+      <button id="settings" class="text-button">Settings</button>
     </header>
     <main>
       <section id="home-view">
@@ -57,7 +77,7 @@
         <button id="back" class="text-button back">All situations</button>
         <p id="lesson-category" class="eyebrow"></p><h1 id="lesson-title"></h1><p id="lesson-goal" class="lesson-goal"></p>
         <div id="setup" class="setup-card">
-          <h2>Make yourself comfortable.</h2><p>Hear a little English guidance, then practice in Spanish. Ask for help whenever you need it.</p>
+          <h2>Make yourself comfortable.</h2><p>Hear a little English guidance, then practice speaking Spanish. Ask for help whenever you need it.</p>
           <div id="focus-options" hidden>
             <label for="lesson-stage">Practice focus</label><select id="lesson-stage" aria-describedby="stage-help"></select>
             <p id="stage-help" class="privacy-note"></p>
@@ -65,9 +85,20 @@
           </div>
           <div id="party-options" hidden><label for="party-size">People at your table</label><select id="party-size"><option value="1">Just me</option><option value="2" selected>2 people</option><option value="3">3 people</option><option value="4">4 people</option><option value="5">5 people</option><option value="6">6 people</option></select></div>
           <fieldset><legend>How would you like to practice?</legend><div class="choices"><label><input type="radio" name="mode" value="learn" checked><span>Learn & practice<small>English guidance, Spanish exchanges</small></span></label><label><input type="radio" name="mode" value="conversation"><span>Try a conversation<small>More Spanish, help when you need it</small></span></label></div></fieldset>
+          <details id="overrides" class="language-controls"><summary id="lesson-language"></summary>
+            <p class="privacy-note">Changes here apply to this lesson only.</p>
+            <label for="lesson-accent">My pronunciation</label><select id="lesson-accent"></select>
+            <label for="lesson-vocabulary">Vocabulary</label><select id="lesson-vocabulary"></select>
+            <label for="lesson-listening">Conversation partner</label><select id="lesson-listening"></select>
+            <p class="privacy-note">The partner’s accent applies in conversation mode. Coaching follows your pronunciation.</p>
+          </details>
           <label for="minutes">Time for yourself</label><select id="minutes"><option value="10">About 10 minutes</option><option value="15" selected>About 15 minutes</option><option value="20">About 20 minutes</option></select>
           <label for="input-mode" class="control-label">Speaking controls</label><select id="input-mode" aria-describedby="input-mode-help"><option value="handsfree">Hands-free conversation</option><option value="tap">Tap to speak · for noisy places</option></select>
           <p id="input-mode-help" class="privacy-note">Background noise interrupting? Choose tap to speak. Tap once to answer and again when you’re finished. Your microphone stays muted between answers.</p>
+          <div id="audio-option" hidden>
+            <label><input type="checkbox" id="audio-review" aria-describedby="sample-info"> Include speech feedback</label>
+            <p class="privacy-note" id="sample-info">Send up to three 30-second microphone samples to OpenAI after this lesson. Background voices may be included. The app saves feedback for future practice and discards the clips.</p>
+          </div>
           <button id="start" class="primary start-button">Start speaking</button>
           <p id="lesson-error" class="error" role="alert" hidden></p>
           <p id="voice-unavailable" class="error" hidden>Voice setup isn’t finished yet. Your phrase kit is available below.</p>
@@ -77,6 +108,7 @@
           <div class="live-top"><span id="voice-status" role="status">Getting ready…</span><span id="timer">00:00</span></div>
           <div class="voice-orb" id="orb" aria-hidden="true"><div></div><div></div><div></div><div></div><div></div></div>
           <h2 id="live-heading">Find your words.</h2><p class="muted" id="live-caption">Take your time. This is your space to practice.</p>
+          <p id="sampling" class="privacy-note" hidden>Speech feedback is on. <button class="check-link" id="discard">Discard samples</button></p>
           <audio id="remote-audio" autoplay playsinline controls aria-label="Tutor audio playback"></audio>
           <div class="voice-actions"><button id="mute" class="secondary" disabled>Mute microphone</button><button id="end" class="primary">End & review</button></div>
           <p class="help-label">A LITTLE HELP, WHEN YOU NEED IT</p>
@@ -92,5 +124,50 @@
     <dialog id="recovery-dialog" aria-labelledby="recovery-title"><div class="dialog-heading"><div><p class="eyebrow">YOUR CONVERSATION SAFETY NET</p><h2 id="recovery-title">It’s okay to ask.</h2></div><button id="recovery-close" class="secondary">Close</button></div><p>You don’t have to understand everything to keep a conversation going.</p><div id="recovery-list"></div></dialog>
   </div>
   <script src="/app.js" type="module"></script>
+  <dialog id="preferences" aria-labelledby="settings-title">
+    <div class="dialog-heading"><h2 id="settings-title">Settings</h2><button id="close-settings" class="secondary">Close</button></div>
+    <p id="identity"></p>
+    <button class="secondary" id="manage-people" hidden>Invite friends &amp; family</button>
+    <div class="language-controls">
+      <h3>My pronunciation</h3>
+      <p class="muted">Compare AI voice samples. Your live tutor may sound a little different.</p>
+      <p id="sample-text" lang="es"></p>
+      <div id="accent-list"></div>
+      <audio id="preview" controls hidden></audio>
+      <p id="sample-status" role="status"></p>
+      <label for="default-vocabulary">Vocabulary</label><select id="default-vocabulary"></select>
+      <label for="default-listening">Conversation partner</label><select id="default-listening"></select>
+      <p class="privacy-note">Practice hearing a different accent in conversation mode. Your tutor still coaches your chosen pronunciation.</p>
+      <button id="save-settings" class="primary">Save preferences</button>
+      <p id="save-status" role="status"></p>
+    </div>
+    <section id="sharing" hidden>
+      <h3>Friends &amp; family</h3>
+      <p id="limits" class="muted"></p>
+      <form id="invite-form">
+        <label for="person-name">Their name</label>
+        <input id="person-name" type="text" maxlength="50" required placeholder="First name or nickname">
+        <button class="primary">Create invite link</button>
+      </form>
+      <div id="link-panel" hidden>
+        <label for="invite-url" id="link-label"></label>
+        <input id="invite-url" type="text" readonly>
+        <button class="secondary" id="copy-link">Copy link</button>
+        <button class="secondary" id="share-link">Share</button>
+        <p class="privacy-note">Send privately. Anyone with this link can enter this practice once within seven days. A new link replaces the unused one.</p>
+      </div>
+      <p id="invite-status" role="status"></p>
+      <div id="people"></div>
+    </section>
+    <p id="return-note" class="muted"></p>
+    <button id="logout" class="text-button">Sign out</button>
+  </dialog>
+  <dialog id="coach" aria-labelledby="target">
+    <div class="dialog-heading"><span class="eyebrow">SPEECH PRACTICE</span><button class="secondary" id="close-coach">Close</button></div>
+    <h2 id="target" lang="es-ES"></h2>
+    <p>Say the phrase aloud, then tap Finish. OpenAI will check up to 12 seconds of audio. The app won’t save this recording or feedback.</p>
+    <p role="status" id="cue"></p>
+    <button id="record" class="primary">Record phrase</button>
+  </dialog>
 </body>
 </html>

@@ -56,3 +56,16 @@ test('existing stored reviews survive the stage migration and are not labeled as
     reopened.close();
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+test('all tutor modes and stages use central Spanish pronunciation regardless of setting', () => {
+  for (const scenario of scenarios) {
+    for (const mode of ['learn', 'conversation']) {
+      for (const stage of ['full', ...(scenario.stages || []).map(s => s.id)]) {
+        const prompt = lessonInstructions(scenario, { mode, stage });
+        assert.match(prompt, /Castilian Spanish from central Spain/);
+        assert.match(prompt, /distinción/);
+        assert.doesNotMatch(prompt, /Argentine (Spanish|speech|accent)/i);
+      }
+    }
+  }
+});

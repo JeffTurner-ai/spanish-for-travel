@@ -118,3 +118,61 @@ export function createLearningTurns({ pair, send, defer = setTimeout, cancel = c
     close() { clearPending(); awaiting = false; closed = true; },
   };
 }
+
+// Share the original track so tap-to-speak and mute apply to the samples too.
+export function recordingType() {
+  return ['audio/mp4', 'audio/webm', 'audio/ogg'].find(type => globalThis.MediaRecorder?.isTypeSupported?.(type));
+}
+
+export function recordClip(stream, seconds, maxBytes) {
+  const mimeType = recordingType();
+  if (!mimeType) throw Error('This browser cannot record a phrase.');
+  const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64000 });
+  const chunks = [];
+  let resolve, watchdog;
+  const done = new Promise(r => { resolve = r; });
+  function finish(value) {
+    clearTimeout(timer);
+    clearTimeout(watchdog);
+    chunks.length = 0;
+    resolve(value);
+  }
+  function stop() {
+    clearTimeout(timer);
+    if (recorder.state !== 'inactive') {
+      watchdog = setTimeout(() => finish(null), 3000);
+      try { recorder.stop(); } catch { finish(null); }
+    }
+    return done;
+  }
+  recorder.ondataavailable = e => chunks.push(e.data);
+  recorder.onerror = () => finish(null);
+  recorder.onstop = () => {
+    const blob = new Blob(chunks, { type: mimeType });
+    if (!blob.size || blob.size > maxBytes) return finish(null);
+    const reader = new FileReader();
+    reader.onload = () => finish(reader.result);
+    reader.onerror = () => finish(null);
+    reader.readAsDataURL(blob);
+  };
+  const timer = setTimeout(stop, seconds * 1000);
+  try { recorder.start(); } catch (error) { clearTimeout(timer); throw error; }
+  return { stop, done };
+}
+
+export function sampleLesson(stream, minutes) {
+  const samples = [];
+  let active;
+  function capture() {
+    try {
+      active = recordClip(stream, 30, 800000);
+      samples.push(active.done);
+    } catch { /* Keep the voice lesson working without a recording. */ }
+  }
+  const timers = [0, 1, 2].map(i => setTimeout(capture, i * minutes * 20000));
+  return () => {
+    timers.forEach(clearTimeout);
+    active?.stop();
+    return Promise.all(samples).then(values => values.filter(Boolean));
+  };
+}

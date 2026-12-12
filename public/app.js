@@ -1,10 +1,24 @@
-import { createTapControls, createLearningTurns, selectOpeningPair } from './voice-controls.js';
+import { recordingType, recordClip, sampleLesson, createTapControls, createLearningTurns, selectOpeningPair } from './voice-controls.js';
 const $ = id => document.getElementById(id);
 let data, selected, pc, channel, microphone, sessionId, startedAt, tick, stopTimer, wakeLock, pendingStart;
 let turns = [], transcriptItems = new Map(), muted = false, stopping = false, starting = false;
 let noticeTimer;
 let tapControls, inputMode = 'handsfree', responseInProgress = false, audioPlaying = false;
-let learningTurns;
+let learningTurns, fillRegions;
+function lessonPrefs() {
+  return { accent: $('lesson-accent').value, listening: $('lesson-listening').value, vocabulary: $('lesson-vocabulary').value };
+}
+function updateAccent() {
+  const accent = data.accents.find(a => a.id === lessonPrefs().accent);
+  $('lesson-language').textContent = 'Pronunciation · ' + accent.name + ' · ' + accent.region;
+  if (selected && !$('lesson-view').hidden) updateFocus();
+}
+function resetLesson() {
+  fillRegions($, data, 'lesson');
+  updateAccent();
+  $('overrides').open = false;
+}
+$('lesson-accent').onchange = updateAccent;
 
 function updateMicrophone() {
   // Keep hands-free capture live. Automatic tutor replies/interruptions remain disabled in Learn.
@@ -31,10 +45,10 @@ function readyStatus() {
 
 function notice(message) { $('notice').textContent = message; $('notice').hidden = false; clearTimeout(noticeTimer); noticeTimer = setTimeout(() => $('notice').hidden = true, 8000); }
 async function api(path, options = {}) {
-  const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', ...options.headers } });
+  const response = await fetch(path, { ...options, headers: { 'Content-Type': 'application/json', ...(data?.profile ? { 'X-Learner': data.profile.id } : {}), ...options.headers } });
   const result = await response.json();
   if (!response.ok) {
-    if (response.status === 401 && path !== '/api/login') { $('app').hidden = true; $('login').hidden = false; }
+    if (response.status === 401 && path !== '/api/login') location.reload();
     throw new Error(result.error || 'Something went wrong. Please try again.');
   }
   return result;
@@ -45,8 +59,81 @@ function view(name) {
   for (const key of ['home', 'lesson', 'review']) $(`${key}-view`).hidden = key !== name;
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
+let finishSamples, attempt;
+function checkButton(phrase, label, savedAccent) {
+  const button = text('button', label, 'check-link');
+  button.setAttribute('aria-label', label + ' ' + phrase);
+  button.onclick = () => {
+    if (sessionId || starting) return;
+    const accent = savedAccent || lessonPrefs().accent;
+    $('target').dataset.accent = accent;
+    $('target').lang = data.accents.find(a => a.id === accent).lang;
+    $('target').textContent = phrase;
+    $('cue').textContent = '';
+    $('record').disabled = false;
+    $('record').textContent = 'Record phrase';
+    $('coach').showModal();
+  };
+  return button;
+}
+function releaseMic(run) {
+  run.stream?.getTracks().forEach(track => track.stop());
+}
+function cancelCheck() {
+  const run = attempt;
+  attempt = null;
+  if (!run) return;
+  run.controller.abort();
+  run.clip?.stop();
+  releaseMic(run);
+}
+$('close-coach').onclick = () => $('coach').close();
+$('coach').onclose = cancelCheck;
+$('record').onclick = async () => {
+  const button = $('record'), cue = $('cue');
+  button.disabled = true;
+  if (attempt) { attempt.clip?.stop(); return; }
+  const run = attempt = { controller: new AbortController() };
+  try {
+    cue.textContent = 'Opening microphone…';
+    run.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (attempt !== run) return;
+    run.clip = recordClip(run.stream, 12, 430000);
+    cue.textContent = 'Listening…';
+    button.textContent = 'Finish';
+    button.disabled = false;
+    const clip = await run.clip.done;
+    releaseMic(run);
+    if (attempt !== run) return;
+    if (!clip) throw Error('No recording came through. Please try again.');
+    button.disabled = true;
+    button.textContent = 'Checking…';
+    cue.textContent = 'Listening for clarity…';
+    const result = await post('/api/phrase-check', { target: $('target').textContent, clip, accent: $('target').dataset.accent }, { signal: run.controller.signal });
+    if (attempt === run) cue.textContent = result.feedback;
+  } catch (error) {
+    if (attempt === run) cue.textContent = error.name === 'NotAllowedError' ? 'Allow microphone access to try this phrase.' : error.message;
+  } finally {
+    releaseMic(run);
+    if (attempt === run) {
+      attempt = null;
+      button.disabled = false;
+      button.textContent = 'Try again';
+    }
+  }
+};
+function takeSamples() {
+  const finish = finishSamples;
+  finishSamples = null;
+  $('sampling').hidden = true;
+  return finish?.();
+}
+$('discard').onclick = () => { takeSamples(); notice('Samples discarded. Your review will use the transcript.'); };
 function phrases(container, entries) {
-  container.replaceChildren(...entries.map(([spanish, english]) => { const row = text('div', '', 'phrase-row'); row.append(text('strong', spanish), text('span', english)); return row; }));
+  container.replaceChildren(...entries.map(([spanish, english]) => { const row = text('div', '', 'phrase-row'); row.append(text('strong', spanish), text('span', english));
+    row.firstElementChild.lang = data.accents.find(a => a.id === (container === $('recovery-list') ? data.profile.prefs.accent : lessonPrefs().accent)).lang;
+    if (container !== $('recovery-list') && data.voiceReady && recordingType()) row.append(checkButton(spanish, 'Check pronunciation'));
+    return row; }));
 }
 async function refresh() { data = await api('/api/bootstrap'); renderHome(); }
 function renderHome() {
@@ -74,14 +161,17 @@ function renderHome() {
     const stageName = scenario?.stages?.find(x => x.id === s.stage)?.title;
     const name = `${scenario?.title || s.scenario}${stageName ? ` · ${stageName}` : ''}`;
     const button = text('button', name, 'text-button');
-    button.onclick = () => { selected = s.scenario; showReview(s.review || { summary: 'This session ended without a review.', strengths: [], practice: [], next: 'Try another supported session.', evidence: 'No assessment was saved.' }); };
+    button.onclick = () => { selected = s.scenario; showReview(s.review ? { ...s.review, accent: s.accent } : { summary: 'This session ended without a review.', strengths: [], practice: [], next: 'Try another supported session.', evidence: 'No assessment was saved.' }); };
     row.append(button, text('span', ` · ${new Date(s.started).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`, 'muted'), text('p', s.review?.summary || 'Session started; no review yet.'));
     return row;
   }));
 }
 function openLesson(id) {
+  resetLesson();
   selected = id; const s = data.scenarios.find(s => s.id === id);
   $('lesson-category').textContent = s.category; $('lesson-title').textContent = s.title; $('lesson-goal').textContent = s.goal;
+  $('audio-option').hidden = !data.voiceReady || !recordingType();
+  $('audio-review').checked = false;
   $('setup').hidden = false; $('live').hidden = true; $('lesson-phrases').open = false;
   $('lesson-error').hidden = true; $('lesson-error').textContent = '';
   $('start').disabled = !data.voiceReady; $('voice-unavailable').hidden = data.voiceReady;
@@ -97,6 +187,11 @@ function openLesson(id) {
   $('menu-list').replaceChildren(...(s.menu || []).map(dish => { const row = text('div', '', 'phrase-row'); row.append(text('strong', dish.name), text('span', dish.meaning)); return row; }));
   updateFocus(); view('lesson');
 }
+function regionalPhrase(value, region) {
+  if (region === 'scenario' || region === 'ar') return value;
+  return value.replaceAll('¿Y vos', '¿Y tú').replaceAll('¿Tenés', '¿Tienes').replaceAll('¿Cómo andás?', '¿Cómo estás?');
+}
+$('lesson-vocabulary').onchange = updateFocus;
 function updateFocus() {
   const s = data.scenarios.find(s => s.id === selected);
   const stage = s.stages?.find(stage => stage.id === $('lesson-stage').value);
@@ -104,6 +199,7 @@ function updateFocus() {
   $('stage-help').textContent = stage?.goal || (selected === 'restaurant' ? 'Start at the entrance and move through the visit. Choose one part above for a shorter, focused lesson.' : 'Start with a greeting and build a friendly conversation. Choose one topic above to focus your practice.');
   const partyWord = s.partyNumbers?.[Number($('party-size').value) - 1];
   const displayEntries = entries => entries.map(([spanish, english]) => {
+    spanish = regionalPhrase(spanish, lessonPrefs().vocabulary);
     if (partyWord) spanish = spanish.replace('para dos', `para ${partyWord}`);
     if (partyWord && english === 'A table for two, please.') english = `A table for ${$('party-size').value}, please.`;
     if (partyWord === 'uno' && spanish === 'No tenemos reserva.') { spanish = 'No tengo reserva.'; english = 'I don’t have a reservation.'; }
@@ -161,6 +257,8 @@ function onEvent(event) {
   if (e.type === 'error' && e.error?.code !== 'response_cancel_not_active') notice('The voice service reported a problem. If the conversation has stopped, end this session and try again.');
 }
 function cleanup() {
+  $('settings').disabled = false;
+  takeSamples();
   clearInterval(tick); clearTimeout(stopTimer); tick = stopTimer = null;
   learningTurns?.close(); learningTurns = null;
   tapControls?.close(); tapControls = null; responseInProgress = audioPlaying = false;
@@ -172,6 +270,7 @@ function cleanup() {
 }
 async function start() {
   if (starting || sessionId || stopping) return;
+  $('settings').disabled = true;
   starting = true; $('start').disabled = true; $('setup').hidden = true; $('live').hidden = false; $('mute').disabled = true;
   $('lesson-error').hidden = true; $('lesson-error').textContent = '';
   $('end').disabled = false; $('voice-status').textContent = 'Connecting your microphone…'; $('timer').textContent = '00:00';
@@ -179,7 +278,11 @@ async function start() {
   inputMode = $('input-mode').value;
   const practiceMode = document.querySelector('input[name=mode]:checked').value;
   const selectedScenario = data.scenarios.find(s => s.id === selected);
-  if (practiceMode === 'learn') learningTurns = createLearningTurns({ pair: selectOpeningPair(selectedScenario, selectedScenario.stages ? $('lesson-stage').value : 'general', Number($('party-size').value)), send: sendEvent });
+  if (practiceMode === 'learn') {
+    const pair = structuredClone(selectOpeningPair(selectedScenario, selectedScenario.stages ? $('lesson-stage').value : 'general', Number($('party-size').value)));
+    if (pair) for (const key of ['question','positive','negative']) pair[key][0] = regionalPhrase(pair[key][0], lessonPrefs().vocabulary);
+    learningTurns = createLearningTurns({ pair, send: sendEvent });
+  }
   const manual = inputMode === 'tap';
   $('live').classList.toggle('tap-mode', manual);
   $('mute').classList.toggle('primary', manual); $('mute').classList.toggle('secondary', !manual);
@@ -217,10 +320,15 @@ async function start() {
       pc.addEventListener('icegatheringstatechange', () => { if (pc?.iceGatheringState === 'complete') { clearTimeout(timeout); resolve(); } });
     });
     const scenario = data.scenarios.find(s => s.id === selected);
-    const connection = await post('/api/voice/start', { scenario: selected, stage: scenario.stages ? $('lesson-stage').value : 'general', partySize: Number($('party-size').value), mode: document.querySelector('input[name=mode]:checked').value, minutes: Number($('minutes').value), inputMode, sdp: pc.localDescription.sdp }, { signal: pendingStart.signal });
+    const connection = await post('/api/voice/start', { preferences: lessonPrefs(), scenario: selected, stage: scenario.stages ? $('lesson-stage').value : 'general', partySize: Number($('party-size').value), mode: document.querySelector('input[name=mode]:checked').value, minutes: Number($('minutes').value), inputMode, sdp: pc.localDescription.sdp }, { signal: pendingStart.signal });
     sessionId = connection.id;
     learningTurns?.setInstructions(connection.instructions);
     await pc.setRemoteDescription({ type: 'answer', sdp: connection.sdp });
+    if (sessionId && $('audio-review').checked) {
+      finishSamples = sampleLesson(microphone, Number($('minutes').value));
+      $('sampling').hidden = false;
+      $('audio-review').checked = false;
+    }
     startedAt = Date.now();
     tick = setInterval(() => { const seconds = Math.floor((Date.now() - startedAt) / 1000); $('timer').textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`; }, 1000);
     stopTimer = setTimeout(() => endSession('Your session time is up. You can start another round whenever you like.'), Math.max(1000, connection.expires - Date.now() - 2000));
@@ -240,31 +348,45 @@ async function endSession(message) {
   if (stopping) return;
   if (!sessionId) { pendingStart?.abort(); cleanup(); $('setup').hidden = false; $('live').hidden = true; return; }
   stopping = true; const id = sessionId; sessionId = null;
+  const samples = takeSamples();
+  const sessionTurns = turns;
   $('end').disabled = true; cleanup();
   view('review'); $('review-content').replaceChildren(text('p', 'Saving your practice and preparing a short review…')); $('practice-again').disabled = true;
   if (message) notice(message);
-  try { const result = await post(`/api/sessions/${id}/end`, { turns }); showReview(result.review); await refresh(); }
+  try {
+    const result = await post(`/api/sessions/${id}/end`, { turns: sessionTurns, audioRequested: !!samples, clips: await samples });
+    showReview(result.review);
+    await refresh().catch(() => notice('Review saved. Reload to refresh your history.'));
+  }
   catch (error) {
     $('review-content').replaceChildren(text('p', 'The review could not be saved. Your microphone is off.'), text('p', error.message, 'muted'));
-    const retry = text('button', 'Retry saving review', 'secondary');
-    retry.onclick = async () => { retry.disabled = true; try { const result = await post(`/api/sessions/${id}/end`, { turns }); showReview(result.review); await refresh(); } catch (e) { notice(e.message); retry.disabled = false; } };
+    const retry = text('button', 'Retry with transcript only', 'secondary');
+    retry.onclick = async () => { retry.disabled = true; try { const result = await post(`/api/sessions/${id}/end`, { turns: sessionTurns }); showReview(result.review); await refresh(); } catch (e) { notice(e.message); retry.disabled = false; } };
     $('review-content').append(retry);
   } finally { stopping = false; $('practice-again').disabled = false; }
 }
 function showReview(review) {
   view('review'); const container = $('review-content'); container.replaceChildren(text('p', review.summary));
+  if ('coaching' in review) {
+    const tip = review.coaching;
+    const panel = text('section', '', 'speech-tip');
+    panel.append(text('h2', 'How you sounded'), text('p', tip?.feedback || 'Audio feedback was unavailable for this lesson.'));
+    if (tip) panel.append(text('small', 'AI estimate from ' + review.samples + (review.samples === 1 ? ' microphone sample.' : ' microphone samples.')));
+    if (tip?.phrase && data.voiceReady && recordingType()) panel.append(checkButton(tip.phrase, 'Practice “' + tip.phrase + '”', review.accent || lessonPrefs().accent));
+    container.append(panel);
+  }
   for (const [title, entries] of [['What went well', review.strengths], ['Worth another try', review.practice]]) {
     if (!entries?.length) continue;
     const ul = document.createElement('ul'); ul.append(...entries.map(entry => text('li', entry))); container.append(text('h2', title), ul);
   }
-  container.append(text('h2', 'Your next small step'), text('p', review.next), text('p', `${review.source === 'ai-estimate' ? 'AI estimate based on the conversation transcript. ' : ''}${review.evidence}`, 'evidence'));
+  container.append(text('h2', 'Your next small step'), text('p', review.next), text('p', `${review.source === 'ai-estimate' ? 'The conversation summary uses the transcript only. ' : ''}${review.evidence}`, 'evidence'));
 }
 $('login-form').onsubmit = async e => {
   e.preventDefault(); const button = e.target.querySelector('button'); button.disabled = true; $('login-error').textContent = '';
   try { await post('/api/login', { password: $('password').value }); $('password').value = ''; await refresh(); $('login').hidden = true; $('app').hidden = false; view('home'); }
   catch (error) { $('login-error').textContent = error.message; } finally { button.disabled = false; }
 };
-$('logout').onclick = async () => { if (sessionId) await endSession(); try { await post('/api/logout'); cleanup(); $('app').hidden = true; $('login').hidden = false; } catch (e) { notice(e.message); } };
+$('logout').onclick = async () => { if (sessionId) await endSession(); try { await post('/api/logout'); cleanup(); location.replace('/'); } catch (e) { notice(e.message); } };
 $('start').onclick = start;
 $('lesson-stage').onchange = updateFocus;
 $('party-size').onchange = updateFocus;
@@ -285,16 +407,57 @@ $('recovery-open').onclick = () => $('recovery-dialog').showModal();
 $('recovery-close').onclick = () => $('recovery-dialog').close();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    if ($('coach').open) { cancelCheck(); $('coach').close(); }
     if (sessionId) endSession('Practice stopped because the app went into the background. Start another session when you’re ready.');
     else if (starting) { pendingStart?.abort(); cleanup(); }
   }
 });
 window.addEventListener('pagehide', () => {
+  cancelCheck();
   if (sessionId) navigator.sendBeacon(`/api/sessions/${sessionId}/end`, new Blob([JSON.stringify({ turns })], { type: 'application/json' }));
   cleanup();
 });
-try {
+async function initialize() {
+  window.addEventListener('pageshow', e => { if (e.persisted) location.reload(); });
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden || !data?.profile) return;
+    try { if ((await api('/api/auth')).id !== data.profile.id) location.reload(); } catch {}
+  });
+  const settings = await import('./settings.js');
+  fillRegions = settings.fillRegions;
+  settings.settingsPanel({ $, text, post, current: () => data, resetLesson });
+  $('paste-link').onsubmit = async e => {
+    e.preventDefault();
+    const button = e.target.querySelector('button');
+    button.disabled = true;
+    try {
+      let link;
+      try { link = new URL($('personal-link').value.trim()); } catch {}
+      const code = link && new URLSearchParams(link.hash.slice(1)).get('join');
+      if (!code || link.origin !== location.origin) throw Error('Paste the full personal invitation link.');
+      await post('/api/join', { code });
+      location.replace('/');
+    } catch (error) { $('paste-error').textContent = error.message; button.disabled = false; }
+  };
+  const code = new URLSearchParams(location.hash.slice(1)).get('join');
+  if (code) history.replaceState(null, '', '/');
   const auth = await api('/api/auth');
-  if (auth.authenticated) { await refresh(); $('app').hidden = false; view('home'); }
+  if (code) {
+    $('join').hidden = false;
+    if (auth.authenticated) {
+      $('join-note').textContent = 'This browser is already signed in. Continue only if you want to sign out and open the invited practice. You will need another link to return to a guest account.';
+      $('accept').textContent = 'Sign out and open invitation';
+    }
+    $('accept').onclick = async () => {
+      $('accept').disabled = true;
+      try {
+        await post('/api/join', { code, switchFrom: auth.id });
+        location.replace('/');
+      } catch (e) { $('join-error').textContent = e.message; $('accept').disabled = false; }
+    };
+  } else if (auth.authenticated) { await refresh(); $('app').hidden = false; view('home'); }
   else $('login').hidden = false;
+}
+try {
+  await initialize();
 } catch (error) { $('login').hidden = false; $('login-error').textContent = 'Could not reach your practice app. Refresh to try again.'; }
